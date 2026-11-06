@@ -155,7 +155,6 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
         $entity = $this->container->get('entity.repository')->getTranslationFromContext($entity, $this->langcode);
       }
     }
-    $resolved_url_options['language'] = $entity->language();
 
     // Swap in the revision the resourceVersion parameter asks for, so the
     // label and the JSON:API link describe the version the client will fetch.
@@ -167,7 +166,7 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
     $resource_version = $this->getResourceVersion($event->getRequest());
     if ($resource_version !== NULL) {
       $revision = $this->loadResourceVersion($entity, $resource_version);
-      if ($revision === NULL) {
+      if (!$revision instanceof EntityInterface) {
         // Not a revision of this entity. Describe the default revision, and
         // keep the parameter off the link so the two still agree.
         $resource_version = NULL;
@@ -177,16 +176,25 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
       }
     }
 
+    // Read after the revision is chosen. A revision that has no translation in
+    // this language falls back to another one, so the language is not known
+    // until the entity being described is final.
+    $resolved_url_options['language'] = $entity->language();
+
     $response->addCacheableDependency($entity);
     if ($entity->getEntityType() instanceof ContentEntityType) {
       $can_view = $this->checkViewAccess($entity);
+      // Recorded before the response is decided, so that an allowed response
+      // carries the same cache contexts as a refused one. Revision access can
+      // differ per user, and without this a cached draft label is served to a
+      // user the access check would refuse.
+      $response->addCacheableDependency($can_view);
       if (!$can_view->isAllowed()) {
         $response->setData([
           'message' => 'Access denied for entity.',
           'details' => 'This user does not have access to view the resolved entity. Please authenticate and try again.',
         ]);
         $response->setStatusCode(403);
-        $response->addCacheableDependency($can_view);
         return;
       }
     }
@@ -271,26 +279,30 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
         ]
       )->toString(TRUE);
       $route_name = sprintf('jsonapi.%s.individual', $type_name);
+      $individual_options = [
+        'absolute' => TRUE,
+        'language' => $entity->language(),
+      ];
+      if ($resource_version !== NULL) {
+        // Passed as a query option so that other outbound path processors,
+        // such as language negotiation, can add their own parameters to the
+        // same query string. JSON:API builds its own version links this way.
+        // @see \Drupal\jsonapi\JsonApiResource\ResourceObject::createFromEntity()
+        $individual_options['query'] = [
+          static::RESOURCE_VERSION_PARAMETER => $resource_version,
+        ];
+      }
       $individual = Url::fromRoute(
         $route_name,
         [
           static::getEntityRouteParameterName($route_name, $entity_type_id) => $entity->uuid(),
         ],
-        [
-          'absolute' => TRUE,
-          'language' => $entity->language(),
-        ]
+        $individual_options
       )->toString(TRUE);
       $response->addCacheableDependency($entry_point_url);
       $response->addCacheableDependency($individual);
-      $individual_url = $individual->getGeneratedUrl();
-      if ($resource_version !== NULL) {
-        // Appended rather than passed as a query option, which would encode
-        // the colon. The value is one this class accepted, so it is safe.
-        $individual_url .= '?' . static::RESOURCE_VERSION_PARAMETER . '=' . $resource_version;
-      }
       $output['jsonapi'] = [
-        'individual' => $individual_url,
+        'individual' => $individual->getGeneratedUrl(),
         'resourceName' => $type_name,
         'pathPrefix' => trim($jsonapi_base_path->getGeneratedUrl(), '/'),
         'basePath' => $jsonapi_base_path->getGeneratedUrl(),
@@ -639,7 +651,7 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
     if (!is_string($version)) {
       return NULL;
     }
-    if (in_array($version, ['rel:working-copy', 'rel:latest-version'], TRUE) || preg_match('/^id:[1-9]\d*$/', $version)) {
+    if (in_array($version, ['rel:working-copy', 'rel:latest-version'], TRUE) || preg_match('/^id:[1-9]\d*\z/', $version)) {
       return $version;
     }
 
@@ -653,36 +665,35 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
    * belongs to the revision the JSON:API link returns.
    *
    * @param \Drupal\Core\Entity\EntityInterface $entity
-   *   The entity the path resolved to, in the language of the path.
+   *   The entity the path resolved to.
    * @param string $resource_version
    *   A value returned by getResourceVersion().
    *
    * @return \Drupal\Core\Entity\EntityInterface|null
-   *   The revision in the language of $entity, or NULL when the entity has no
-   *   such revision.
+   *   The revision in the language of the path, or NULL when the entity has
+   *   no such revision.
    *
    * @see \Drupal\jsonapi\Revisions\VersionByRel
    * @see \Drupal\jsonapi\Revisions\VersionById
    */
   protected function loadResourceVersion(EntityInterface $entity, string $resource_version): ?EntityInterface {
-    if (!$entity instanceof RevisionableInterface) {
-      return NULL;
-    }
+    // Every content entity implements RevisionableInterface, so ask the entity
+    // type. A non-revisionable type has no revision table to load from.
     $storage = $this->container->get('entity_type.manager')->getStorage($entity->getEntityTypeId());
-    if (!$storage instanceof RevisionableStorageInterface) {
+    if (!$entity instanceof RevisionableInterface || !$entity->getEntityType()->isRevisionable() || !$storage instanceof RevisionableStorageInterface) {
       return NULL;
     }
 
     [, $value] = explode(':', $resource_version, 2);
-    $revision_id = match (TRUE) {
-      $value === 'latest-version' => $entity->getLoadedRevisionId(),
+    // JSON:API reads latest-version as the default revision. The route can
+    // load a later one, as the latest version page of content_moderation does.
+    $default = $entity->isDefaultRevision() ? $entity : $storage->load($entity->id());
+    $revision_id = (int) match (TRUE) {
+      $value === 'latest-version' => $default instanceof RevisionableInterface ? $default->getLoadedRevisionId() : 0,
       $value === 'working-copy' => $storage->getLatestRevisionId($entity->id()),
-      default => (int) $value,
+      default => $value,
     };
-    if (!$revision_id) {
-      return NULL;
-    }
-    $revision = (int) $revision_id === (int) $entity->getLoadedRevisionId()
+    $revision = $revision_id === (int) $entity->getLoadedRevisionId()
       ? $entity
       : $storage->loadRevision($revision_id);
     // A revision ID is global to the entity type. Refuse one that belongs to
@@ -692,7 +703,9 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
     }
 
     if ($revision instanceof TranslatableInterface) {
-      $langcode = $entity->language()->getId();
+      // A draft can add a translation the default revision does not have yet,
+      // so use the language of the path, not the fallback chosen earlier.
+      $langcode = $this->langcode ?: $entity->language()->getId();
       $revision = $revision->hasTranslation($langcode)
         ? $revision->getTranslation($langcode)
         : $this->container->get('entity.repository')->getTranslationFromContext($revision, $langcode);
