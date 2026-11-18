@@ -6,6 +6,7 @@ namespace Drupal\decoupled_router\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Language\LanguageInterface;
+use Drupal\decoupled_router\EventSubscriber\RouterPathTranslatorSubscriber;
 use Drupal\decoupled_router\PathTranslatorEvent;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
@@ -62,6 +63,8 @@ class PathTranslator extends ControllerBase {
     $response->headers->add(['Content-Type' => 'application/json']);
     $response->getCacheableMetadata()->addCacheContexts([
       'url.query_args:path',
+      'url.query_args:' . RouterPathTranslatorSubscriber::LANG_CODE_PARAMETER,
+      'url.query_args:' . RouterPathTranslatorSubscriber::INCLUDE_FALLBACK_PARAMETER,
       'languages:' . LanguageInterface::TYPE_CONTENT,
     ]);
     if ($response->getStatusCode() === Response::HTTP_NOT_FOUND) {
