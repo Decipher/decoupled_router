@@ -45,6 +45,7 @@ parameters:
       # misspelled or unknown attribute is still reported on Drupal 11, where
       # PHPUnit 11 would skip it in silence.
       messages:
+        - '#^Attribute class PHPUnit\\Framework\\Attributes\\DataProvider does not exist\.$#'
         - '#^Attribute class PHPUnit\\Framework\\Attributes\\Group does not exist\.$#'
         - '#^Attribute class PHPUnit\\Framework\\Attributes\\RunTestsInSeparateProcesses does not exist\.$#'
         - '#^Attribute class PHPUnit\\Framework\\Attributes\\TestWith does not exist\.$#'

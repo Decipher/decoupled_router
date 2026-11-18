@@ -16,6 +16,7 @@ use Drupal\Core\Extension\ModuleHandlerInterface;
 use Drupal\Core\PathProcessor\InboundPathProcessorInterface;
 use Drupal\Core\Routing\RouteObjectInterface;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
+use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\Core\Url;
 use Drupal\Core\Utility\Error;
 use Drupal\Component\Plugin\Exception\PluginNotFoundException;
@@ -49,9 +50,47 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
   protected const LOG_ENTITY_NOT_FOUND = TRUE;
 
   /**
+   * The query parameter that names the language to read the path in.
+   *
+   * The name matches JSON:API Multilingual, so one value serves both
+   * modules. It has to carry an uppercase letter: JSON:API refuses an
+   * all-lowercase custom query parameter, see
+   * \Drupal\jsonapi\JsonApiSpec::isValidCustomQueryParameter().
+   */
+  public const LANG_CODE_PARAMETER = 'langCode';
+
+  /**
+   * The query parameter that opts into the language fallback chain.
+   */
+  public const INCLUDE_FALLBACK_PARAMETER = 'includeFallback';
+
+  /**
    * The langcode if added as a prefix to the path.
    */
   protected ?string $langcode = NULL;
+
+  /**
+   * The langcode the langCode query parameter asked for, if any.
+   */
+  protected ?string $langCodeParameter = NULL;
+
+  /**
+   * Whether the caller opted into the language fallback chain.
+   */
+  protected bool $includeFallback = FALSE;
+
+  /**
+   * The language the negotiation plugin reported for the path, if any.
+   */
+  protected ?string $pathLanguage = NULL;
+
+  /**
+   * Whether the entity has no translation in the language langCode names.
+   *
+   * The redirect subscriber reads this, so it keeps the 404 rather than
+   * answering with the redirect alone.
+   */
+  protected bool $translationMissing = FALSE;
 
   /**
    * RouterPathTranslatorSubscriber constructor.
@@ -85,6 +124,9 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
    */
   public function onPathTranslation(PathTranslatorEvent $event): void {
     $response = $event->getResponse();
+    if (!$this->readLanguageParameters($event)) {
+      return;
+    }
     $cacheable_metadata = new CacheableMetadata();
     $path = $this->cleanSubdirInPath($event->getPath(), $event->getRequest());
 
@@ -112,6 +154,10 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
     // fragment are removed.
     if ($this->container->get('language_manager')->isMultilingual()) {
       $path = $this->getPathFromAlias($path, $event->getRequest());
+
+      if ($this->refusesPathLanguage($event, $this->pathLanguage)) {
+        return;
+      }
     }
     try {
       $match_info = $this->router->match($path);
@@ -139,6 +185,13 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
     if (!empty($this->langcode)) {
       if ($entity instanceof TranslatableInterface && $entity->hasTranslation($this->langcode)) {
         $entity = $entity->getTranslation($this->langcode);
+      }
+      elseif ($this->langCodeIsStrict()) {
+        // The caller named a language and did not ask for the fallback
+        // chain, so there is no translation to describe. The response keeps
+        // the 404 it started with.
+        $this->translationMissing = TRUE;
+        return;
       }
       else {
         $entity = $this->container->get('entity.repository')->getTranslationFromContext($entity, $this->langcode);
@@ -460,6 +513,172 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
   }
 
   /**
+   * Reads the langCode and includeFallback query parameters.
+   *
+   * The rules are JSON:API Multilingual's, down to the messages, so a
+   * consumer that sends one value to both modules reads one answer from
+   * both. A request that sends neither parameter is unaffected.
+   *
+   * @param \Drupal\decoupled_router\PathTranslatorEvent $event
+   *   The path translation event.
+   *
+   * @return bool
+   *   TRUE to carry on. FALSE when the request was refused, in which case
+   *   the response already says why.
+   */
+  protected function readLanguageParameters(PathTranslatorEvent $event): bool {
+    $this->langCodeParameter = NULL;
+    $this->includeFallback = FALSE;
+    $this->pathLanguage = NULL;
+    $this->translationMissing = FALSE;
+
+    $query = $event->getRequest()->query;
+    $langcode = $query->getString(static::LANG_CODE_PARAMETER);
+
+    if ($query->has(static::INCLUDE_FALLBACK_PARAMETER)) {
+      if ($query->getString(static::INCLUDE_FALLBACK_PARAMETER) !== '1') {
+        $this->refuse($event, 400, $this->t(
+          'The "@parameter" query parameter only accepts the value "1".',
+          ['@parameter' => static::INCLUDE_FALLBACK_PARAMETER]
+        ));
+        return FALSE;
+      }
+      if ($langcode === '') {
+        $this->refuse($event, 400, $this->t(
+          'The "@parameter" query parameter requires the "@required" query parameter.',
+          [
+            '@parameter' => static::INCLUDE_FALLBACK_PARAMETER,
+            '@required' => static::LANG_CODE_PARAMETER,
+          ]
+        ));
+        return FALSE;
+      }
+      $this->includeFallback = TRUE;
+    }
+
+    if ($langcode === '') {
+      return TRUE;
+    }
+    // A non-scalar value, "?langCode[]=de" for example, never arrives here:
+    // InputBag::getString() refuses it with a 400 of its own.
+    $languages = $this->container->get('language_manager')->getLanguages();
+    if (!isset($languages[$langcode])) {
+      // 422 and this wording are JSON:API Multilingual's.
+      $this->refuse($event, 422, $this->t(
+        'The specified language ("@langcode") is invalid or has not been configured.',
+        ['@langcode' => $langcode]
+      ));
+      // The page cache keeps a 4xx response. Adding the language must clear
+      // this one.
+      $definition = $this->container->get('entity_type.manager')->getDefinition('configurable_language', FALSE);
+      if ($definition !== NULL) {
+        $event->getResponse()->addCacheableDependency(
+          (new CacheableMetadata())->setCacheTags($definition->getListCacheTags())
+        );
+      }
+      return FALSE;
+    }
+
+    $this->langCodeParameter = $langcode;
+
+    return TRUE;
+  }
+
+  /**
+   * Drops a path language the caller did not write, when langCode is set.
+   *
+   * Core matches a path to the language whose prefix is empty when the path
+   * starts with no other prefix, as "/" does. The caller wrote no prefix
+   * then, so langCode decides the language instead.
+   *
+   * @param string|false|null $path_langcode
+   *   The language the negotiation plugin reported for the path.
+   *
+   * @return string|null
+   *   The language, or NULL when langCode replaces it.
+   */
+  protected function explicitPathLanguage(string|false|null $path_langcode): ?string {
+    if (!$path_langcode || $this->langCodeParameter === NULL) {
+      return $path_langcode ?: NULL;
+    }
+    $config = $this->configFactory->get('language.negotiation');
+    if ($config->get('url.source') === 'path_prefix' && ($config->get('url.prefixes')[$path_langcode] ?? NULL) === '') {
+      return NULL;
+    }
+    return $path_langcode;
+  }
+
+  /**
+   * Refuses a langCode that contradicts the language of the path.
+   *
+   * A path that carries its own language and a langCode naming another are
+   * two assertions that cannot both hold, so answering either one would hide
+   * the caller's mistake. The language of the request is a different matter:
+   * that is this module's own fallback rather than something the caller
+   * said, and replacing it is the whole point of the parameter.
+   *
+   * @param \Drupal\decoupled_router\PathTranslatorEvent $event
+   *   The path translation event.
+   * @param string|null $path_langcode
+   *   The language the path carries, or NULL when it carries none.
+   *
+   * @return bool
+   *   TRUE when the request was refused.
+   */
+  protected function refusesPathLanguage(PathTranslatorEvent $event, ?string $path_langcode): bool {
+    if ($this->langCodeParameter === NULL || $path_langcode === NULL || $path_langcode === $this->langCodeParameter) {
+      return FALSE;
+    }
+    $this->refuse($event, 422, $this->t(
+      'Path language mismatch: the path is in "@path_langcode" and the "@parameter" query parameter asks for "@langcode".',
+      [
+        '@path_langcode' => $path_langcode,
+        '@parameter' => static::LANG_CODE_PARAMETER,
+        '@langcode' => $this->langCodeParameter,
+      ]
+    ));
+    return TRUE;
+  }
+
+  /**
+   * Refuses the request with a status code and a message.
+   *
+   * A refusal is the final answer, so no other subscriber gets to replace
+   * it with a resolution of the same bad request.
+   *
+   * @param \Drupal\decoupled_router\PathTranslatorEvent $event
+   *   The path translation event.
+   * @param int $status
+   *   The status code.
+   * @param \Drupal\Core\StringTranslation\TranslatableMarkup $message
+   *   The message explaining the refusal.
+   */
+  protected function refuse(PathTranslatorEvent $event, int $status, TranslatableMarkup $message): void {
+    $response = $event->getResponse();
+    $response->setStatusCode($status);
+    $response->setData([
+      'message' => $message,
+      'details' => $this->t('The request was not processed. Correct the query parameters and try again.'),
+    ]);
+    $event->stopPropagation();
+  }
+
+  /**
+   * Determines whether the requested language has to be the one described.
+   *
+   * The caller named a language and did not ask for the fallback chain, so
+   * an entity without that translation has nothing to describe.
+   *
+   * @return bool
+   *   TRUE when a missing translation is a 404 rather than a fallback.
+   */
+  protected function langCodeIsStrict(): bool {
+    return $this->langCodeParameter !== NULL
+      && !$this->includeFallback
+      && $this->langcode === $this->langCodeParameter;
+  }
+
+  /**
    * Convert an alias to its source path.
    *
    * The router matches with the negotiated request language, so an alias
@@ -487,10 +706,23 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
       return $path;
     }
     $router_request = $this->createNegotiationRequest($path, $inbound_request);
-    $langcode = $method->getLangcode($router_request);
+    $langcode = $this->explicitPathLanguage($method->getLangcode($router_request));
     if (!$langcode) {
-      return $path;
+      if ($this->langCodeParameter === NULL) {
+        return $path;
+      }
+      // The path says nothing about its language, which is the case the
+      // langCode parameter exists for: an alias of the language whose
+      // prefix is empty, or a site that negotiates by session, by browser
+      // or by a custom method. Read the path in the language named, in
+      // place of falling back to the language of this request.
+      $this->langcode = $this->langCodeParameter;
+
+      // There is no prefix to put back here, so the source path stands on
+      // its own and "/" stays "/".
+      return $this->aliasManager->getPathByAlias($path, $this->langCodeParameter);
     }
+    $this->pathLanguage = $langcode;
     $inner_path = $method->processInbound($path, $router_request);
     if ($inner_path === $path) {
       // The plugin found no prefix to strip, so there is no alias to re-map.

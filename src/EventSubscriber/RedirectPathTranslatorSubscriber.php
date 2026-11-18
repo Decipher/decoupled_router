@@ -60,6 +60,9 @@ class RedirectPathTranslatorSubscriber extends RouterPathTranslatorSubscriber {
    */
   public function onPathTranslation(PathTranslatorEvent $event): void {
     $response = $event->getResponse();
+    if (!$this->readLanguageParameters($event)) {
+      return;
+    }
 
     // Find the redirected path. Bear in mind that we need to go through several
     // redirection levels before handing off to the route translator.
@@ -69,13 +72,21 @@ class RedirectPathTranslatorSubscriber extends RouterPathTranslatorSubscriber {
 
     // Redirects are stored without a language prefix. When the path carries
     // one, strip it and match in the language the prefix negotiates. The
-    // negotiated request language is the fallback.
-    $langcode = $this->languageManager->getCurrentLanguage()->getId();
+    // negotiated request language is the fallback, and a langCode query
+    // parameter replaces that fallback, so a redirect is looked up in the
+    // same language the router subscriber reads the path in.
+    $langcode = $this->langCodeParameter
+      ?? $this->languageManager->getCurrentLanguage()->getId();
     $prefix = '';
     $method = $this->getUrlNegotiationMethod();
     if ($method instanceof InboundPathProcessorInterface) {
       $source_request = $this->createNegotiationRequest($source_path, $event->getRequest());
-      $path_langcode = $method->getLangcode($source_request);
+      $path_langcode = $this->explicitPathLanguage($method->getLangcode($source_request));
+      // Refuse a contradiction before a redirect replaces the path. An
+      // external target would otherwise answer it with a 200.
+      if ($this->refusesPathLanguage($event, $path_langcode)) {
+        return;
+      }
       if ($path_langcode) {
         // The language of the path wins over the negotiated request
         // language, also when the path carries no prefix.
@@ -124,13 +135,13 @@ class RedirectPathTranslatorSubscriber extends RouterPathTranslatorSubscriber {
       $redirect_url->setOption('query', (array) $redirect_url->getOption('query') + $request_query);
     }
 
-    // Build the target in the language of the path prefix. A target that has
-    // a route is stamped with the language of the current request otherwise,
-    // which on a site where every language has a prefix means the fallback
-    // language, and the target then carries the wrong prefix. Only do this
-    // when a prefix was actually stripped, since a negotiation method can
-    // report a language for a path that carries no prefix at all.
-    if ($prefix !== '' && !$redirect_url->isExternal()) {
+    // Build the target in the language of the path prefix, or the language
+    // langCode names. A target that has a route is stamped with the language
+    // of the current request otherwise, which on a site where every language
+    // has a prefix means the fallback language, and the target then carries
+    // the wrong prefix. Without either, leave it alone, since a negotiation
+    // method can report a language for a path that carries no prefix at all.
+    if (($prefix !== '' || $this->langCodeParameter !== NULL) && !$redirect_url->isExternal()) {
       $path_language = $this->languageManager->getLanguage($langcode);
       if ($path_language) {
         $redirect_url->setOption('language', $path_language);
@@ -179,8 +190,9 @@ class RedirectPathTranslatorSubscriber extends RouterPathTranslatorSubscriber {
     if ($response->isSuccessful()) {
       $content = Json::decode($response->getContent());
     }
-    elseif ($response->getStatusCode() === 404) {
-      // We should return the redirect data.
+    elseif ($response->getStatusCode() === 404 && !$this->translationMissing) {
+      // We should return the redirect data. A strict langCode miss keeps its
+      // 404, as it does without the redirect.
       $response->setStatusCode(200);
       $cacheable_metadata->addCacheableDependency($this->decoupledRouterConfig);
       // The path prefix lives only on the string, so the string is the
