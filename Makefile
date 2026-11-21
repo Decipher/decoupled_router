@@ -196,7 +196,6 @@ ifneq (,$(filter $(firstword $(MAKECMDGOALS)),drush $(TEST_TARGETS)))
 endif
 
 test:
-	$(MAKE) browser-start
 	$(call title,Running PHPUnit)
 	export WEBDRIVER_PORT="$$(vendor/bin/eddy-info webdriver-port)" && \
 	pushd "build" >/dev/null || exit 1 && \

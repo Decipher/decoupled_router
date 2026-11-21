@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\Attributes\Group;
 use Drupal\Core\Extension\Extension;
 use Drupal\Core\Extension\ModuleExtensionList;
+use Drupal\Core\Extension\Requirement\RequirementSeverity;
 use Drupal\KernelTests\KernelTestBase;
 
 /**
@@ -98,6 +99,27 @@ final class DecoupledRouterRequirementsTest extends KernelTestBase {
     $this->mockRedirectVersion('8.x-1.12');
 
     self::assertSame([], decoupled_router_requirements('runtime'));
+  }
+
+  /**
+   * Tests that core dispatches the runtime and update hooks from Drupal 11.2.
+   */
+  public function testRequirementsHooksAreDispatched(): void {
+    if (!class_exists('Drupal\\Core\\Extension\\Requirement\\RequirementSeverity')) {
+      self::markTestSkipped('Both hooks arrived with the severity enum in Drupal 11.2.');
+    }
+    $this->enableModules(['redirect']);
+    $this->mockRedirectVersion('8.x-1.10');
+
+    $module_handler = $this->container->get('module_handler');
+    foreach (['runtime_requirements', 'update_requirements'] as $hook) {
+      $requirements = $module_handler->invoke('decoupled_router', $hook);
+      self::assertSame(
+        RequirementSeverity::Error,
+        $requirements['decoupled_router_redirect']['severity'] ?? NULL,
+        "hook_$hook() reports an old Redirect release."
+      );
+    }
   }
 
   /**

@@ -174,6 +174,41 @@ final class DecoupledRouterModuleHooksTest extends KernelTestBase {
   }
 
   /**
+   * Tests that the #[LegacyHook] functions still call the hook class.
+   */
+  public function testLegacyProceduralHooksReachTheHookClass(): void {
+    $old_entity = $this->createTestEntity('/legacy-repoint-old');
+    $new_entity = $this->createTestEntity('/legacy-repoint-new');
+
+    $alias = $this->loadPathAliasForEntity((string) $old_entity->id());
+    self::assertNotNull($alias);
+
+    // The insert hook invalidates the source path the alias points at.
+    $this->primeFourXxResponseCache('test:4xx_legacy_insert');
+    decoupled_router_path_alias_insert($alias);
+    self::assertFalse(\Drupal::cache()->get('test:4xx_legacy_insert'));
+
+    // The presave hook stashes the stored alias. The update hook reads it to
+    // invalidate the source path a repointed alias has left behind, so the
+    // two are tested together.
+    $this->primeEntityCache('test:legacy_old', $old_entity->getCacheTagsToInvalidate());
+    $this->primeEntityCache('test:legacy_new', $new_entity->getCacheTagsToInvalidate());
+    decoupled_router_path_alias_presave($alias);
+    $alias->set('path', '/entity_test/' . $new_entity->id());
+    decoupled_router_path_alias_update($alias);
+    self::assertFalse(
+      \Drupal::cache()->get('test:legacy_old'),
+      'The update hook found the alias the presave hook stashed.'
+    );
+    self::assertFalse(\Drupal::cache()->get('test:legacy_new'));
+
+    // The delete hook invalidates the source path too.
+    $this->primeFourXxResponseCache('test:4xx_legacy_delete');
+    decoupled_router_path_alias_delete($alias);
+    self::assertFalse(\Drupal::cache()->get('test:4xx_legacy_delete'));
+  }
+
+  /**
    * Tests that deleting a path alias invalidates cached 4xx responses.
    */
   public function testPathAliasDeleteInvalidatesFourXxResponseCache(): void {

@@ -51,12 +51,17 @@ variables:
   OPT_IN_TEST_PREVIOUS_MINOR: 1
   OPT_IN_TEST_NEXT_MINOR: 1
   OPT_IN_TEST_NEXT_MAJOR: 1
+  # The module supports Drupal 12, so test it on every pipeline.
+  _AUTORUN_NEXT_MAJOR: all
   CORE_PREVIOUS_PHP_MIN: 8.1
   _PHPUNIT_EXTRA: '--no-coverage --configuration=phpunit.gitlab-ci.xml'
   # gitlab_templates 1.17.0 made run-tests.sh the default. Keep the phpunit binary.
   _PHPUNIT_CONCURRENT: 0
 
 cspell:
+  allow_failure: false
+
+phpunit (next major):
   allow_failure: false
 
 # Drupal 10's test bootstrap changes directory into web/. PHPUnit 9 then
