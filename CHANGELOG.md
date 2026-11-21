@@ -10,6 +10,8 @@ and this project adheres to
 
 ### Added
 
+- [#3597117](https://www.drupal.org/project/decoupled_router/issues/3597117):
+  Drupal 12 support.
 - [#3111456](https://www.drupal.org/project/decoupled_router/issues/3111456):
   When the path has a language prefix and the entity is in that language,
   the `entity` object includes the `langcode`. The `jsonapi.individual`
@@ -48,6 +50,8 @@ and this project adheres to
 
 ### Changed
 
+- [#3597117](https://www.drupal.org/project/decoupled_router/issues/3597117):
+  Requires Drupal 10.3 or later.
 - An entity with no translation in the requested language resolves to the
   URL in its own language, the same URL core links to. Before, a redirect
   followed on a language-prefixed translate-path request could resolve to
