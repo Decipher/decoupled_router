@@ -32,6 +32,10 @@ jobs:
             php-version: 8.5
             drupal-version: 11
 
+          - name: lint-d12
+            php-version: 8.5
+            drupal-version: 12
+
     name: ${{ matrix.name }}
 
     env:
@@ -145,9 +149,26 @@ jobs:
             drupal-version: 11@beta
             stability: canary
 
+          - name: test-php-min-d12-stable
+            php-version: 8.5
+            drupal-version: 12
+
+          - name: test-php-max-d12-stable
+            php-version: 8.5
+            drupal-version: 12
+
+          - name: test-php-min-d12-legacy
+            php-version: 8.5
+            drupal-version: 12.0.0
+
+          - name: test-php-max-d12-canary
+            php-version: 8.5
+            drupal-version: 12@beta
+            stability: canary
+
     services:
       chrome:
-        image: selenium/standalone-chromium:latest@sha256:b211549a4c35f11826bc1a7559b9f23ff055198517f8cb7d49ef74df01c5e38d
+        image: selenium/standalone-chromium:latest@sha256:15e4837078779917bc81dc3815019e0f955e31ac09bd43b07a523d78e7808b46
         ports:
           - 4444:4444
 
