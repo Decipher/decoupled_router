@@ -417,6 +417,7 @@ class DecoupledRouterFunctionalTest extends BrowserTestBase {
       'redirect:1',
       'redirect:2',
       'redirect:3',
+      'redirect_list',
     ]);
     $output = Json::decode($res);
     $expected = [
