@@ -7,8 +7,8 @@
 Handles the awkwardness of routing in decoupled architectures. It exposes a
 `/router/translate-path` endpoint that receives a front-end path and
 resolves it to an entity, following as many redirects and URL aliases as
-necessary along the way. For example, requesting
-`/recipes/four-hour-stewed-lamb` might follow a redirect down to
+necessary. A request for `/recipes/four-hour-stewed-lamb` might follow a
+redirect down to
 `/recipes/4-hour-lamb-stew`, then resolve that URL alias to `node:1`. The
 response includes the matching JSON:API resource, entity data, the full
 redirect chain, and whether the path is the site's home path, all in a
@@ -28,12 +28,22 @@ Submit bug reports and feature suggestions, or track changes in the
 
 ## Table of contents
 
+- Features
 - Requirements
 - Installation
 - Configuration
-- Features
+- Consumers
 - FAQ
 - Maintainers
+
+## Features
+
+- `/router/translate-path?path=<path>` endpoint resolving a Drupal path to
+  JSON:API resource info, entity data, and cacheability metadata
+- Redirect resolution via the optional Redirect module integration
+- Multilingual resolution, including language-prefixed aliases and
+  redirects, and the langcode of the translation that was resolved
+- Non-entity route support (e.g. Views-backed pages)
 
 ## Requirements
 
@@ -62,7 +72,7 @@ Optional:
 
 ## Configuration
 
-This module has no admin form. Its one setting lives in
+This module has no admin form. Its one setting is stored in
 `decoupled_router.settings`:
 
 - `absolute_resolved_urls` (boolean, default `true`): whether the
@@ -73,24 +83,25 @@ absolute_resolved_urls false`, or with the Config Manager UI if you export
 config to the filesystem. A settings form is tracked in
 [#3560110](https://www.drupal.org/project/decoupled_router/issues/3560110).
 
-## Features
+## Consumers
 
-- `/router/translate-path?path=<path>` endpoint resolving a Drupal path to
-  JSON:API resource info, entity data, and cacheability metadata
-- Redirect resolution via the optional Redirect module integration
-- Non-entity route support (e.g. Views-backed pages)
-- Multilingual path/redirect resolution is in progress for 2.1.0 via
-  [#3111456](https://www.drupal.org/project/decoupled_router/issues/3111456);
-  until then, language-prefixed aliases and redirects are not reliably
-  resolved
+This module is backend-only, so anything that can make an HTTP request can
+use it, from a hand-rolled `fetch()` to a framework that wires it in for
+you.
+
+- [Druxt](https://druxtjs.org) resolves a Nuxt route to the Drupal entity
+  behind it through this endpoint, so a decoupled site keeps Drupal's
+  aliases and redirects rather than duplicating them in the frontend.
+- [Contenta CMS](https://contentacms.org) is where this module began, as
+  part of that distribution, alongside
+  [Contenta JS](https://github.com/contentacms/contentajs).
 
 ## FAQ
 
 **Q: Does this module provide a UI?**
 
 **A:** No. It's a backend-only API module, consumed by whatever decoupled
-frontend calls its endpoint, from a hand-rolled fetch call to a framework
-such as [Druxt](https://druxtjs.org).
+frontend calls its endpoint. See Consumers above.
 
 **Q: What authentication methods does the endpoint support?**
 
