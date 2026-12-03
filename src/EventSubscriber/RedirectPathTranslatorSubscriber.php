@@ -91,8 +91,12 @@ class RedirectPathTranslatorSubscriber extends RouterPathTranslatorSubscriber {
       }
     }
 
+    // A redirect added later for this path has to clear the cached response,
+    // also when no redirect matches yet.
     $cacheable_metadata = new CacheableMetadata();
     $cacheable_metadata->addCacheableDependency($this->configFactory->get('redirect.settings'));
+    $redirect_type = $this->container->get('entity_type.manager')->getDefinition('redirect');
+    $cacheable_metadata->addCacheTags($redirect_type->getListCacheTags());
 
     try {
       $redirect = $this->redirectRepository->findMatchingRedirect(
@@ -114,11 +118,11 @@ class RedirectPathTranslatorSubscriber extends RouterPathTranslatorSubscriber {
       $response->addCacheableDependency($cacheable_metadata);
       return;
     }
+    $response->addCacheableDependency($cacheable_metadata);
     if (!$redirect) {
       return;
     }
 
-    $response->addCacheableDependency($cacheable_metadata);
     $redirect_url = $redirect->getRedirectUrl();
     if ($this->configFactory->get('redirect.settings')->get('passthrough_querystring')) {
       $redirect_url->setOption('query', (array) $redirect_url->getOption('query') + $request_query);

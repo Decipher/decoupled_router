@@ -7,6 +7,7 @@ namespace Drupal\Tests\decoupled_router\Kernel;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Drupal\Component\Serialization\Json;
+use Drupal\Core\Cache\CacheableResponseInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Field\BaseFieldDefinition;
 use Drupal\Core\Url;
@@ -187,6 +188,29 @@ final class RedirectPathTranslatorSubscriberTest extends KernelTestBase {
 
     self::assertArrayNotHasKey('redirect', $data, var_export($data, TRUE));
     self::assertArrayHasKey('resolved', $data);
+  }
+
+  /**
+   * Tests that a path with no redirect can still be invalidated by one.
+   *
+   * A redirect added later for the same path has to clear the cached
+   * response, and so does a change to the redirect settings.
+   */
+  public function testNoRedirectResponseCarriesRedirectCacheTags(): void {
+    $this->createTestEntity('/entity-test');
+
+    $request = Request::create(
+      Url::fromRoute('decoupled_router.path_translation', [], [
+        'query' => ['path' => '/entity-test', '_format' => 'json'],
+      ])->toString()
+    );
+    $response = $this->container->get('http_kernel')->handle($request);
+
+    self::assertSame(200, $response->getStatusCode());
+    self::assertInstanceOf(CacheableResponseInterface::class, $response);
+    $tags = $response->getCacheableMetadata()->getCacheTags();
+    self::assertContains('redirect_list', $tags);
+    self::assertContains('config:redirect.settings', $tags);
   }
 
   /**
