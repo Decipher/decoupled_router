@@ -243,7 +243,7 @@ ahoy test-functional-javascript
 ahoy browser-stop
 ```
 
-The `test` and `test-functional-javascript` commands start the browser before they run the tests. The browser keeps running for the next run to reuse, so stop it with `browser-stop` when you're done.
+The `test-functional-javascript` command starts the browser before it runs the tests. The browser keeps running for the next run to reuse, so stop it with `browser-stop` when you're done.
 
 The `browser-start` command reuses a browser of the selected backend that already answers on the WebDriver port. Otherwise, it replaces this project's own browser of either backend, so you can switch `WEBDRIVER_BACKEND` without running `browser-stop` first. When anything else holds the port, `browser-start` fails and names it. The `browser-stop` command stops only this project's own browser, so the browser of another project on the same port keeps running.
 
