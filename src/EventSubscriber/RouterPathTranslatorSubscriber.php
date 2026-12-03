@@ -54,6 +54,11 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
   protected ?string $langcode = NULL;
 
   /**
+   * Whether a language prefix was removed from the path.
+   */
+  protected bool $pathHasLanguagePrefix = FALSE;
+
+  /**
    * RouterPathTranslatorSubscriber constructor.
    *
    * @param \Symfony\Component\DependencyInjection\ContainerInterface $container
@@ -206,9 +211,15 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
       ],
     ];
 
-    // Only add langcode if available.
-    if ($entity instanceof TranslatableInterface) {
-      $output['entity']['langcode'] = $entity->language()->getId();
+    // Report the langcode only when the path had a language prefix and the
+    // entity is in that language. Some clients put the langcode in front of
+    // the JSON:API path, and a language without a prefix has no such path.
+    if (
+      $entity instanceof TranslatableInterface
+      && $this->pathHasLanguagePrefix
+      && $entity->language()->getId() === $this->langcode
+    ) {
+      $output['entity']['langcode'] = $this->langcode;
     }
 
     if ($label_accessible->isAllowed()) {
@@ -482,6 +493,7 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
    */
   protected function getPathFromAlias(string $path, Request $inbound_request): string {
     $this->langcode = NULL;
+    $this->pathHasLanguagePrefix = FALSE;
     $method = $this->getUrlNegotiationMethod();
     if (!$method instanceof InboundPathProcessorInterface) {
       return $path;
@@ -506,6 +518,7 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
       return $path;
     }
     $this->langcode = $langcode;
+    $this->pathHasLanguagePrefix = $prefix !== '';
     $resolved = $this->aliasManager->getPathByAlias($inner_path, $langcode);
 
     return $prefix . ($resolved === '/' ? '' : $resolved);

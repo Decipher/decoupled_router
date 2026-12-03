@@ -138,6 +138,23 @@ final class RouterPathTranslatorSubscriberTest extends KernelTestBase implements
   }
 
   /**
+   * Tests that a site with one language reports no langcode.
+   *
+   * Without the Language module no path has a language prefix, so a client
+   * that puts the langcode in front of the JSON:API path would get a 404.
+   */
+  public function testSiteWithOneLanguageReportsNoLangcode(): void {
+    $entity = $this->container->get('entity_type.manager')->getStorage('entity_test')
+      ->create(['name' => 'test', 'path' => '/entity-test', 'user_id' => 0]);
+    $entity->save();
+
+    $data = $this->decode($this->translatePathResponse('/entity-test'));
+
+    self::assertSame($entity->uuid(), $data['entity']['uuid'] ?? NULL, var_export($data, TRUE));
+    self::assertArrayNotHasKey('langcode', $data['entity']);
+  }
+
+  /**
    * Tests a path that carries a query string and a fragment #3397122.
    *
    * The path must still match its route, and both the query string and the

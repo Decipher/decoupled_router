@@ -42,7 +42,7 @@ Submit bug reports and feature suggestions, or track changes in the
   JSON:API resource info, entity data, and cacheability metadata
 - Redirect resolution via the optional Redirect module integration
 - Multilingual resolution, including language-prefixed aliases and
-  redirects, and the langcode of the translation that was resolved
+  redirects, and the langcode of a path that has a language prefix
 - Non-entity route support (e.g. Views-backed pages)
 
 ## Requirements

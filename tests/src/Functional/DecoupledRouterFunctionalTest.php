@@ -322,7 +322,6 @@ class DecoupledRouterFunctionalTest extends BrowserTestBase {
         'bundle' => 'article',
         'id' => $node->id(),
         'uuid' => $node->uuid(),
-        'langcode' => 'en',
       ],
       'label' => $node->label(),
       'jsonapi' => [
@@ -436,7 +435,6 @@ class DecoupledRouterFunctionalTest extends BrowserTestBase {
         'bundle' => 'article',
         'id' => $node->id(),
         'uuid' => $node->uuid(),
-        'langcode' => 'en',
       ],
       'label' => $node->label(),
       'jsonapi' => [
@@ -554,7 +552,6 @@ class DecoupledRouterFunctionalTest extends BrowserTestBase {
         'bundle' => 'article',
         'id' => $node->id(),
         'uuid' => $node->uuid(),
-        'langcode' => 'en',
       ],
       'label' => $node->label(),
       'jsonapi' => [
@@ -1008,7 +1005,8 @@ class DecoupledRouterFunctionalTest extends BrowserTestBase {
     $output = Json::decode($res);
     $this->assertSession()->statusCodeEquals(200);
     $this->assertEquals($node->uuid(), $output['entity']['uuid']);
-    $this->assertEquals('en', $output['entity']['langcode']);
+    // The path has no language prefix, so no langcode is reported.
+    $this->assertArrayNotHasKey('langcode', $output['entity']);
 
     // Create the unpublished German translation.
     $node->addTranslation('de', [

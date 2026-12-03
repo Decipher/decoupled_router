@@ -11,8 +11,9 @@ and this project adheres to
 ### Added
 
 - [#3111456](https://www.drupal.org/project/decoupled_router/issues/3111456):
-  The `entity` object includes the `langcode` of the resolved translation,
-  and the `jsonapi.individual` URL is built in that language.
+  When the path has a language prefix and the entity is in that language,
+  the `entity` object includes the `langcode`. The `jsonapi.individual`
+  URL is built in the language of the resolved translation.
 
 ### Fixed
 

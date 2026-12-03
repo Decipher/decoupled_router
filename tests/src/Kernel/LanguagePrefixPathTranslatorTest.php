@@ -568,6 +568,34 @@ final class LanguagePrefixPathTranslatorTest extends KernelTestBase {
   }
 
   /**
+   * Tests that a path without a language prefix reports no langcode.
+   *
+   * Clients such as druxt-router and the Drupal API Client put the langcode
+   * in front of the JSON:API path. English has no prefix here, so "/en/jsonapi"
+   * does not exist, and the response has to stay as it was in 2.0.x.
+   */
+  public function testUnprefixedPathReportsNoLangcode(): void {
+    $entity = $this->container->get('entity_type.manager')
+      ->getStorage('entity_test_mul')
+      ->create(['name' => 'test', 'langcode' => 'en']);
+    $entity->save();
+    $this->container->get('entity_type.manager')->getStorage('path_alias')
+      ->create([
+        'path' => '/entity_test_mul/manage/' . $entity->id(),
+        'alias' => '/english-alias',
+        'langcode' => 'en',
+      ])
+      ->save();
+
+    foreach (['/english-alias', '/entity_test_mul/manage/' . $entity->id()] as $path) {
+      $data = $this->translate($path);
+
+      self::assertSame($entity->uuid(), $data['entity']['uuid'] ?? NULL, var_export($data, TRUE));
+      self::assertArrayNotHasKey('langcode', $data['entity'], $path);
+    }
+  }
+
+  /**
    * Tests a prefixed redirect to a route when every language has a prefix.
    *
    * A target that has a route is built with the language of the current
@@ -659,7 +687,10 @@ final class LanguagePrefixPathTranslatorTest extends KernelTestBase {
 
     self::assertArrayHasKey('entity', $data, var_export($data, TRUE));
     self::assertSame($entity->uuid(), $data['entity']['uuid']);
-    self::assertSame('de', $data['entity']['langcode'], var_export($data, TRUE));
+    // The label proves the German translation was picked. The langcode is
+    // not reported, as the path carries no prefix a client could reuse.
+    self::assertSame('Deutscher Name', $data['label'] ?? NULL, var_export($data, TRUE));
+    self::assertArrayNotHasKey('langcode', $data['entity']);
   }
 
   /**
@@ -698,7 +729,10 @@ final class LanguagePrefixPathTranslatorTest extends KernelTestBase {
 
     self::assertArrayHasKey('entity', $data, var_export($data, TRUE));
     self::assertSame($entity->uuid(), $data['entity']['uuid']);
-    self::assertSame('de', $data['entity']['langcode'], var_export($data, TRUE));
+    // The label proves the German translation was picked. The langcode is
+    // not reported, as the path carries no prefix a client could reuse.
+    self::assertSame('Deutscher Name', $data['label'] ?? NULL, var_export($data, TRUE));
+    self::assertArrayNotHasKey('langcode', $data['entity']);
   }
 
   /**
@@ -865,7 +899,8 @@ final class LanguagePrefixPathTranslatorTest extends KernelTestBase {
 
     self::assertArrayHasKey('entity', $data, var_export($data, TRUE));
     self::assertSame($entity->uuid(), $data['entity']['uuid']);
-    self::assertSame('en', $data['entity']['langcode']);
+    // The entity is English, which is not the language of the prefix.
+    self::assertArrayNotHasKey('langcode', $data['entity']);
   }
 
   /**
