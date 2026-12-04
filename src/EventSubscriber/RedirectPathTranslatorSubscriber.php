@@ -81,7 +81,7 @@ class RedirectPathTranslatorSubscriber extends RouterPathTranslatorSubscriber {
     $method = $this->getUrlNegotiationMethod();
     if ($method instanceof InboundPathProcessorInterface) {
       $source_request = $this->createNegotiationRequest($source_path, $event->getRequest());
-      $path_langcode = $this->explicitPathLanguage($method->getLangcode($source_request));
+      $path_langcode = $this->explicitPathLanguage($method, $source_path, $source_request);
       // Refuse a contradiction before a redirect replaces the path. An
       // external target would otherwise answer it with a 200.
       if ($this->refusesPathLanguage($event, $path_langcode)) {

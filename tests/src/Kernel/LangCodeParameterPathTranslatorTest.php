@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\decoupled_router\Kernel;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Drupal\Component\Serialization\Json;
@@ -11,11 +12,17 @@ use Drupal\Core\Cache\CacheableResponseInterface;
 use Drupal\Core\Cache\NullBackend;
 use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\Core\Entity\ContentEntityInterface;
+use Drupal\Core\Language\LanguageInterface;
+use Drupal\decoupled_router\PathTranslatorEvent;
+use Drupal\language\Plugin\LanguageNegotiation\LanguageNegotiationUrl;
 use Drupal\language\Entity\ConfigurableLanguage;
 use Drupal\redirect\Entity\Redirect;
+use Drupal\Tests\user\Traits\UserCreationTrait;
+use Drupal\user\Entity\Role;
 use Drupal\user\RoleInterface;
 use Drupal\KernelTests\KernelTestBase;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpKernel\HttpKernelInterface;
 
 /**
  * Tests the langCode and includeFallback query parameters #3611686.
@@ -36,6 +43,8 @@ use Symfony\Component\HttpFoundation\Request;
 #[Group('decoupled_router')]
 #[RunTestsInSeparateProcesses]
 final class LangCodeParameterPathTranslatorTest extends KernelTestBase {
+
+  use UserCreationTrait;
 
   /**
    * {@inheritdoc}
@@ -108,8 +117,8 @@ final class LangCodeParameterPathTranslatorTest extends KernelTestBase {
     // Rebuild so the negotiator picks up the new language and config.
     $this->container->get('kernel')->rebuildContainer();
 
-    user_role_grant_permissions(
-      RoleInterface::ANONYMOUS_ID,
+    $this->grantPermissions(
+      Role::load(RoleInterface::ANONYMOUS_ID),
       ['access content', 'view test entity', 'view test entity translations']
     );
   }
@@ -492,6 +501,143 @@ final class LangCodeParameterPathTranslatorTest extends KernelTestBase {
     [$data, $status] = $this->translate('/en/old-page', '', ['langCode' => 'de']);
 
     self::assertSame(422, $status, var_export($data, TRUE));
+  }
+
+  /**
+   * Provides the two language-neutral language codes.
+   *
+   * @return array<string, array{string}>
+   *   The langcode of the entity.
+   */
+  public static function providerLanguageNeutral(): array {
+    return [
+      'not specified' => [LanguageInterface::LANGCODE_NOT_SPECIFIED],
+      'not applicable' => [LanguageInterface::LANGCODE_NOT_APPLICABLE],
+    ];
+  }
+
+  /**
+   * Tests that langCode resolves language-neutral content.
+   *
+   * Language-neutral content belongs to no language, so it matches any
+   * language the caller names.
+   *
+   * @dataProvider providerLanguageNeutral
+   */
+  #[DataProvider('providerLanguageNeutral')]
+  public function testLangCodeResolvesLanguageNeutralContent(string $entity_langcode): void {
+    $entity = $this->container->get('entity_type.manager')
+      ->getStorage('entity_test_mul')
+      ->create([
+        'name' => 'Neutral',
+        'langcode' => $entity_langcode,
+      ]);
+    $entity->save();
+
+    foreach (['de', 'en'] as $langcode) {
+      [$data, $status] = $this->translate(
+        '/entity_test_mul/manage/' . $entity->id(),
+        '',
+        ['langCode' => $langcode]
+      );
+
+      self::assertSame(200, $status, var_export($data, TRUE));
+      self::assertSame($entity->uuid(), $data['entity']['uuid'] ?? NULL, var_export($data, TRUE));
+      self::assertSame($entity_langcode, $data['entity']['langcode']);
+    }
+  }
+
+  /**
+   * Translates a path for a call that arrived on a given host.
+   *
+   * The event is dispatched directly. A kernel test has one base URL, so the
+   * HTTP kernel rejects a request on a second host.
+   *
+   * @param string $path
+   *   The path to translate.
+   * @param string $base_url
+   *   The scheme and host the call arrived on.
+   * @param array $query
+   *   Extra query parameters, "langCode" for example.
+   *
+   * @return array
+   *   The decoded response body and the status code, in that order.
+   */
+  protected function translateOnHost(string $path, string $base_url, array $query = []): array {
+    $event = new PathTranslatorEvent(
+      $this->container->get('http_kernel'),
+      Request::create($base_url . '/router/translate-path', 'GET', $query),
+      HttpKernelInterface::MAIN_REQUEST,
+      $path
+    );
+    $this->container->get('event_dispatcher')
+      ->dispatch($event, PathTranslatorEvent::TRANSLATE);
+
+    $content = $event->getResponse()->getContent();
+
+    return [
+      Json::decode($content === FALSE ? '' : $content),
+      $event->getResponse()->getStatusCode(),
+    ];
+  }
+
+  /**
+   * Puts English on "example.test" and German on "de.example.test".
+   */
+  protected function configureDomainNegotiation(): void {
+    $this->config('language.negotiation')
+      ->set('url.source', LanguageNegotiationUrl::CONFIG_DOMAIN)
+      ->set('url.domains', ['en' => 'example.test', 'de' => 'de.example.test'])
+      ->save();
+    $this->container->get('kernel')->rebuildContainer();
+  }
+
+  /**
+   * Tests that langCode replaces the language of the domain.
+   *
+   * The domain is the host of the translate-path call. The path has no
+   * language in it, so langCode decides and there is nothing to contradict.
+   */
+  public function testLangCodeReplacesTheDomainLanguage(): void {
+    $entity = $this->createGermanEntity();
+    $this->configureDomainNegotiation();
+
+    [$data, $status] = $this->translateOnHost('/ueber-uns', 'http://example.test', ['langCode' => 'de']);
+
+    self::assertSame(200, $status, var_export($data, TRUE));
+    self::assertSame($entity->uuid(), $data['entity']['uuid'] ?? NULL, var_export($data, TRUE));
+    self::assertSame('de', $data['entity']['langcode']);
+  }
+
+  /**
+   * Tests that langCode replaces the domain language for a redirect too.
+   *
+   * The site default is German, so the redirect and its target are English
+   * here. Without langCode both would be read in German. Whether the target
+   * is then reported as external is a separate matter.
+   */
+  public function testLangCodeReplacesTheDomainLanguageOfRedirects(): void {
+    $entity = $this->createGermanEntity('/ueber-uns', TRUE);
+    $this->container->get('entity_type.manager')->getStorage('path_alias')
+      ->create([
+        'path' => '/entity_test_mul/manage/' . $entity->id(),
+        'alias' => '/about-us',
+        'langcode' => 'en',
+      ])
+      ->save();
+    Redirect::create([
+      'redirect_source' => 'old-page',
+      'redirect_redirect' => 'internal:/entity_test_mul/manage/' . $entity->id(),
+      'language' => 'en',
+      'status_code' => 301,
+    ])->save();
+    $this->configureDomainNegotiation();
+
+    [$data, $status] = $this->translateOnHost('/old-page', 'http://de.example.test', ['langCode' => 'en']);
+
+    self::assertSame(200, $status, var_export($data, TRUE));
+    self::assertSame('/old-page', $data['redirect'][0]['from'] ?? NULL, var_export($data, TRUE));
+    self::assertSame('http://example.test/about-us', $data['redirect'][0]['to']);
   }
 
   /**

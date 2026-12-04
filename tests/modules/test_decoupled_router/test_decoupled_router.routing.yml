@@ -43,3 +43,16 @@ test_decoupled_router.malformed_entity_param:
         converter: 'paramconverter.test_decoupled_router.malformed_entity'
   requirements:
     _access: 'TRUE'
+
+# The canonical route of the config_test entity type. It only resolves in a
+# test that installs the config_test module.
+entity.config_test.canonical:
+  path: '/test-decoupled-router/config-test/{config_test}'
+  defaults:
+    _controller: '\test_decoupled_router_post_only_page'
+  options:
+    parameters:
+      config_test:
+        type: 'entity:config_test'
+  requirements:
+    _access: 'TRUE'
