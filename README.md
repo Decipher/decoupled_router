@@ -32,6 +32,7 @@ Submit bug reports and feature suggestions, or track changes in the
 - Requirements
 - Installation
 - Configuration
+- Query parameters
 - Consumers
 - FAQ
 - Maintainers
@@ -43,6 +44,8 @@ Submit bug reports and feature suggestions, or track changes in the
 - Redirect resolution via the optional Redirect module integration
 - Multilingual resolution, including language-prefixed aliases and
   redirects, and the langcode of the translation that was resolved
+- `langCode` and `includeFallback` query parameters, naming the language
+  to read a path in
 - Non-entity route support (e.g. Views-backed pages)
 
 ## Requirements
@@ -82,6 +85,27 @@ Change it via `drush config:set decoupled_router.settings
 absolute_resolved_urls false`, or with the Config Manager UI if you export
 config to the filesystem. A settings form is tracked in
 [#3560110](https://www.drupal.org/project/decoupled_router/issues/3560110).
+
+## Query parameters
+
+- **langCode**
+
+  The language to read the path in, when the path has no language prefix.
+  Same as the parameter in
+  [JSON:API Multilingual](https://www.drupal.org/project/jsonapi_multilingual).
+
+  Example: `?path=/ueber-uns&langCode=de`
+
+- **includeFallback**
+
+  Set to `1` to fall back to another translation when the entity has none
+  in `langCode`. Without it, a missing translation is a `404`.
+
+  Example: `?path=/ueber-uns&langCode=en&includeFallback=1`
+
+An unknown `langCode`, or one that contradicts the path prefix, is a `422`.
+`includeFallback` without `langCode`, or with a value other than `1`, is a
+`400`.
 
 ## Consumers
 

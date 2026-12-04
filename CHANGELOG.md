@@ -13,6 +13,13 @@ and this project adheres to
 - [#3111456](https://www.drupal.org/project/decoupled_router/issues/3111456):
   The `entity` object includes the `langcode` of the resolved translation,
   and the `jsonapi.individual` URL is built in that language.
+- [#3611686](https://git.drupalcode.org/project/decoupled_router/-/work_items/3611686):
+  The `langCode` query parameter reads a path with no language prefix in
+  the language it names, in place of the language of the translate-path
+  request. Without `includeFallback=1` an entity with no translation in
+  that language is a `404`, and with it the entity resolves through the
+  language fallback. An unknown `langCode`, or one that contradicts the
+  path prefix, is a `422`.
 
 ### Fixed
 
