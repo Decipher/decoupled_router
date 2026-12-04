@@ -14,6 +14,15 @@ and this project adheres to
   When the path has a language prefix and the entity is in that language,
   the `entity` object includes the `langcode`. The `jsonapi.individual`
   URL is built in the language of the resolved translation.
+- [#3342618](https://www.drupal.org/project/decoupled_router/issues/3342618):
+  A `resourceVersion` query parameter on `/router/translate-path` is now
+  resolved. The `label` and the `jsonapi.individual` URL describe the
+  revision that `rel:working-copy`, `rel:latest-version` or `id:N` asks
+  for, and the URL carries the parameter. A pending revision needs the
+  same access JSON:API requires. An `id:N` that belongs to another entity
+  is ignored rather than refused: the default revision is described and
+  the parameter is left off the link. Crediting murz, goodmood, kovalski.1298,
+  kiseleva.t and schirumamilla.
 
 ### Fixed
 
@@ -43,6 +52,13 @@ and this project adheres to
   URL in its own language, the same URL core links to. Before, a redirect
   followed on a language-prefixed translate-path request could resolve to
   the URL in the request language.
+- [#3342618](https://www.drupal.org/project/decoupled_router/issues/3342618):
+  A path that loads a revision other than the default one, such as
+  `/node/N/latest`, now needs the access JSON:API requires for that
+  revision. Without `view all revisions` it returns a 403, where it
+  returned a 200 before. With no `resourceVersion` on the request, the
+  `jsonapi.individual` URL for such a path carries `resourceVersion=id:N`
+  for the revision the path loaded.
 
 ## 2.0.7 (2026-08-19)
 
