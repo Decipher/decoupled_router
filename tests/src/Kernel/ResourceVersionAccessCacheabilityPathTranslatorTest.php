@@ -14,6 +14,8 @@ use Drupal\Core\Field\BaseFieldDefinition;
 use Drupal\Core\Url;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\entity_test\Entity\EntityTestRev;
+use Drupal\Tests\user\Traits\UserCreationTrait;
+use Drupal\user\Entity\Role;
 use Drupal\user\RoleInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -37,6 +39,8 @@ use Symfony\Component\HttpFoundation\Response;
 #[Group('decoupled_router')]
 #[RunTestsInSeparateProcesses]
 final class ResourceVersionAccessCacheabilityPathTranslatorTest extends KernelTestBase {
+
+  use UserCreationTrait;
 
   /**
    * The cache tag the test module puts on the revision access result.
@@ -99,8 +103,8 @@ final class ResourceVersionAccessCacheabilityPathTranslatorTest extends KernelTe
     // Ask the test module to tag the access results it sees.
     $this->container->get('state')->set('test_decoupled_router.tag_access', TRUE);
 
-    user_role_grant_permissions(
-      RoleInterface::ANONYMOUS_ID,
+    $this->grantPermissions(
+      Role::load(RoleInterface::ANONYMOUS_ID),
       ['access content', 'view test entity']
     );
   }

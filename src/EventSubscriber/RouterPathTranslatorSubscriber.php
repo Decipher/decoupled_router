@@ -167,13 +167,20 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
     if ($resource_version !== NULL) {
       $revision = $this->loadResourceVersion($entity, $resource_version);
       if (!$revision instanceof EntityInterface) {
-        // Not a revision of this entity. Describe the default revision, and
-        // keep the parameter off the link so the two still agree.
+        // Not a revision of this entity. Ignore the parameter and describe
+        // the entity the route loaded.
         $resource_version = NULL;
       }
       else {
         $entity = $revision;
       }
+    }
+    if ($resource_version === NULL && $entity instanceof RevisionableInterface && $entity->getEntityType()->isRevisionable() && !$entity->isDefaultRevision()) {
+      // The route loaded a revision other than the default one, as the latest
+      // version page of content_moderation does. Name that revision on the
+      // link, or JSON:API returns the default revision under this label. The
+      // access check below treats it like a revision the client asked for.
+      $resource_version = 'id:' . $entity->getLoadedRevisionId();
     }
 
     // Read after the revision is chosen. A revision that has no translation in

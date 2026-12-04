@@ -17,6 +17,8 @@ use Drupal\Tests\content_moderation\Traits\ContentModerationTestTrait;
 use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\node\NodeInterface;
+use Drupal\Tests\user\Traits\UserCreationTrait;
+use Drupal\user\Entity\Role;
 use Drupal\user\RoleInterface;
 use Symfony\Component\HttpFoundation\Request;
 
@@ -40,6 +42,7 @@ use Symfony\Component\HttpFoundation\Request;
 #[RunTestsInSeparateProcesses]
 final class ResourceVersionModerationPathTranslatorTest extends KernelTestBase {
 
+  use UserCreationTrait;
   use ContentModerationTestTrait;
 
   /**
@@ -177,8 +180,8 @@ final class ResourceVersionModerationPathTranslatorTest extends KernelTestBase {
    */
   public function testModeratedDraftRefusedWithoutViewLatestVersion(): void {
     $this->createNodeWithDraft();
-    user_role_grant_permissions(
-      RoleInterface::ANONYMOUS_ID,
+    $this->grantPermissions(
+      Role::load(RoleInterface::ANONYMOUS_ID),
       ['access content', 'view all revisions', 'view any unpublished content']
     );
 
@@ -196,8 +199,8 @@ final class ResourceVersionModerationPathTranslatorTest extends KernelTestBase {
    */
   public function testModeratedDraftResolvesWithViewLatestVersion(): void {
     $node = $this->createNodeWithDraft();
-    user_role_grant_permissions(
-      RoleInterface::ANONYMOUS_ID,
+    $this->grantPermissions(
+      Role::load(RoleInterface::ANONYMOUS_ID),
       [
         'access content',
         'view all revisions',
@@ -223,8 +226,8 @@ final class ResourceVersionModerationPathTranslatorTest extends KernelTestBase {
    */
   public function testLatestVersionOnLatestRouteUsesDefaultRevision(): void {
     $node = $this->createNodeWithDraft();
-    user_role_grant_permissions(
-      RoleInterface::ANONYMOUS_ID,
+    $this->grantPermissions(
+      Role::load(RoleInterface::ANONYMOUS_ID),
       [
         'access content',
         'view all revisions',
@@ -242,11 +245,96 @@ final class ResourceVersionModerationPathTranslatorTest extends KernelTestBase {
   }
 
   /**
+   * Tests that the latest-version path without a parameter names its revision.
+   *
+   * The route loads the draft, so the label is the draft label. The link has
+   * to ask JSON:API for the same revision, or it returns the published one.
+   */
+  public function testLatestRouteWithoutParameterLinksToLoadedRevision(): void {
+    $node = $this->createNodeWithDraft();
+    $this->grantPermissions(
+      Role::load(RoleInterface::ANONYMOUS_ID),
+      [
+        'access content',
+        'view all revisions',
+        'view any unpublished content',
+        'view latest version',
+      ]
+    );
+    $draft_revision_id = $this->container->get('entity_type.manager')
+      ->getStorage('node')
+      ->getLatestRevisionId($node->id());
+    self::assertNotEquals($node->getRevisionId(), $draft_revision_id);
+
+    [$status, $data] = $this->translate('/node/' . $node->id() . '/latest');
+
+    self::assertSame(200, $status, var_export($data, TRUE));
+    self::assertSame('draft', $data['label']);
+    $expected = UrlHelper::buildQuery(['resourceVersion' => 'id:' . $draft_revision_id]);
+    self::assertStringEndsWith('?' . $expected, $data['jsonapi']['individual']);
+  }
+
+  /**
+   * Tests that the latest-version path needs revision access.
+   *
+   * JSON:API refuses the draft without "view all revisions", so the path that
+   * loads the draft is refused as well, with or without the parameter.
+   */
+  public function testLatestRouteWithoutParameterNeedsRevisionAccess(): void {
+    $node = $this->createNodeWithDraft();
+    $this->grantPermissions(
+      Role::load(RoleInterface::ANONYMOUS_ID),
+      ['access content', 'view any unpublished content', 'view latest version']
+    );
+
+    [$status, $data] = $this->translate('/node/' . $node->id() . '/latest');
+
+    self::assertSame(403, $status, var_export($data, TRUE));
+    self::assertArrayNotHasKey('label', $data);
+    self::assertArrayNotHasKey('jsonapi', $data);
+  }
+
+  /**
+   * Tests a revision ID of another entity on the latest-version path.
+   *
+   * The parameter is ignored, so the path falls back to the revision the
+   * route loaded. The label and the link still have to agree.
+   */
+  public function testLatestRouteWithForeignRevisionLinksToLoadedRevision(): void {
+    $node = $this->createNodeWithDraft();
+    $other = Node::create([
+      'type' => 'page',
+      'title' => 'other',
+      'moderation_state' => 'published',
+    ]);
+    $other->save();
+    $this->grantPermissions(
+      Role::load(RoleInterface::ANONYMOUS_ID),
+      [
+        'access content',
+        'view all revisions',
+        'view any unpublished content',
+        'view latest version',
+      ]
+    );
+    $draft_revision_id = $this->container->get('entity_type.manager')
+      ->getStorage('node')
+      ->getLatestRevisionId($node->id());
+
+    [$status, $data] = $this->translate('/node/' . $node->id() . '/latest', 'id:' . $other->getRevisionId());
+
+    self::assertSame(200, $status, var_export($data, TRUE));
+    self::assertSame('draft', $data['label']);
+    $expected = UrlHelper::buildQuery(['resourceVersion' => 'id:' . $draft_revision_id]);
+    self::assertStringEndsWith('?' . $expected, $data['jsonapi']['individual']);
+  }
+
+  /**
    * Tests that the published default revision is unaffected.
    */
   public function testPublishedDefaultRevisionStillResolves(): void {
     $this->createNodeWithDraft();
-    user_role_grant_permissions(RoleInterface::ANONYMOUS_ID, ['access content']);
+    $this->grantPermissions(Role::load(RoleInterface::ANONYMOUS_ID), ['access content']);
 
     [$status, $data] = $this->translate('/published');
 

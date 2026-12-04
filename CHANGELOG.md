@@ -46,6 +46,13 @@ and this project adheres to
   URL in its own language, the same URL core links to. Before, a redirect
   followed on a language-prefixed translate-path request could resolve to
   the URL in the request language.
+- [#3342618](https://www.drupal.org/project/decoupled_router/issues/3342618):
+  A path that loads a revision other than the default one, such as
+  `/node/N/latest`, now needs the access JSON:API requires for that
+  revision. Without `view all revisions` it returns a 403, where it
+  returned a 200 before. With no `resourceVersion` on the request, the
+  `jsonapi.individual` URL for such a path carries `resourceVersion=id:N`
+  for the revision the path loaded.
 
 ## 2.0.7 (2026-08-19)
 
