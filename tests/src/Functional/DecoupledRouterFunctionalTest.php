@@ -410,6 +410,7 @@ class DecoupledRouterFunctionalTest extends BrowserTestBase {
     // Ensure all redirects involved are in the cache tags for the response.
     $this->assertCacheTags([
       'config:decoupled_router.settings',
+      'config:language.negotiation',
       'config:redirect.settings',
       'config:system.site',
       'node:1',

@@ -11,6 +11,7 @@ use Drupal\Component\Serialization\Json;
 use Drupal\Core\Cache\NullBackend;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\DependencyInjection\ContainerBuilder;
+use Drupal\Core\Cache\CacheableResponseInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Language\LanguageInterface;
 use Drupal\Core\PathProcessor\InboundPathProcessorInterface;
@@ -135,6 +136,26 @@ final class LanguagePrefixPathTranslatorTest extends KernelTestBase {
         'langcode' => 'de',
       ])
       ->save();
+
+    return $entity;
+  }
+
+  /**
+   * Creates a test entity in English with a German translation.
+   */
+  protected function createTranslatedEntity(): ContentEntityInterface {
+    // Viewing a translation that is not the default one needs its own
+    // permission, see EntityTestAccessControlHandler.
+    user_role_grant_permissions(
+      RoleInterface::ANONYMOUS_ID,
+      ['view test entity translations']
+    );
+    /** @var \Drupal\Core\Entity\ContentEntityInterface $entity */
+    $entity = $this->container->get('entity_type.manager')
+      ->getStorage('entity_test_mul')
+      ->create(['name' => 'English name', 'langcode' => 'en']);
+    $entity->addTranslation('de', ['name' => 'Deutscher Name']);
+    $entity->save();
 
     return $entity;
   }
@@ -743,9 +764,8 @@ final class LanguagePrefixPathTranslatorTest extends KernelTestBase {
    * subscriber needs the host as well. Without it the lookup runs in the
    * default language and finds nothing.
    *
-   * The target of the redirect is a separate matter. Drupal generates an
-   * absolute URL for every route under domain negotiation, and this module
-   * has always reported such a target as external.
+   * The target is built on the domain of that language as well, and it is
+   * described like any other page of this site.
    */
   public function testDomainNegotiationMatchesRedirectFromInboundHost(): void {
     $this->configureDomainNegotiation();
@@ -762,11 +782,354 @@ final class LanguagePrefixPathTranslatorTest extends KernelTestBase {
 
     self::assertArrayHasKey('redirect', $data, var_export($data, TRUE));
     self::assertSame('/umleitung', $data['redirect'][0]['from']);
-    self::assertStringEndsWith(
-      '/entity_test_mul/manage/' . $entity->id(),
+    // The German alias is the URL Drupal links to on the German domain.
+    self::assertSame(
+      'http://de.example.test/hallowelt',
       $data['redirect'][0]['to'],
       var_export($data, TRUE)
     );
+    self::assertSame('http://de.example.test/hallowelt', $data['resolved']);
+    self::assertFalse($data['isExternal']);
+    self::assertSame($entity->uuid(), $data['entity']['uuid'] ?? NULL, var_export($data, TRUE));
+  }
+
+  /**
+   * Tests that a redirect target on a language domain is resolved.
+   *
+   * Drupal generates an absolute URL for every route under domain
+   * negotiation. The target is still a page of this site, so it has to be
+   * routed and described like a target on a site with path prefixes.
+   */
+  public function testDomainNegotiationResolvesRedirectTarget(): void {
+    $this->configureDomainNegotiation();
+    $entity = $this->createTranslatedEntity();
+
+    $redirect = Redirect::create(['status_code' => 301]);
+    $redirect->setSource('/umleitung');
+    $redirect->setRedirect('/entity_test_mul/manage/' . $entity->id());
+    $redirect->setLanguage('de');
+    $redirect->save();
+
+    $event = new PathTranslatorEvent(
+      $this->container->get('http_kernel'),
+      Request::create('http://de.example.test/router/translate-path'),
+      HttpKernelInterface::MAIN_REQUEST,
+      '/umleitung'
+    );
+    $this->container->get('event_dispatcher')
+      ->dispatch($event, PathTranslatorEvent::TRANSLATE);
+    $response = $event->getResponse();
+    $content = $response->getContent();
+    $data = Json::decode($content === FALSE ? '' : $content);
+
+    // The target language is read from the negotiation settings.
+    self::assertContains(
+      'config:language.negotiation',
+      $response->getCacheableMetadata()->getCacheTags()
+    );
+    $target = 'http://de.example.test/entity_test_mul/manage/' . $entity->id();
+    self::assertFalse($data['isExternal'], var_export($data, TRUE));
+    self::assertSame([
+      ['from' => '/umleitung', 'to' => $target, 'status' => '301'],
+    ], $data['redirect']);
+    self::assertArrayHasKey('entity', $data, var_export($data, TRUE));
+    self::assertSame($entity->uuid(), $data['entity']['uuid']);
+    self::assertArrayNotHasKey('langcode', $data['entity'], var_export($data, TRUE));
+    self::assertSame('Deutscher Name', $data['label']);
+    self::assertSame($target, $data['resolved']);
+    self::assertArrayHasKey('jsonapi', $data, var_export($data, TRUE));
+    self::assertSame('entity_test_mul--entity_test_mul', $data['jsonapi']['resourceName']);
+    self::assertStringStartsWith('http://de.example.test/jsonapi/', $data['jsonapi']['individual']);
+  }
+
+  /**
+   * Creates a redirect to the edit page of a test entity.
+   */
+  protected function createRedirectToEntity(ContentEntityInterface $entity, string $langcode, array $options = []): Redirect {
+    $redirect = Redirect::create(['status_code' => 301]);
+    $redirect->setSource('/umleitung');
+    $redirect->setRedirect('/entity_test_mul/manage/' . $entity->id(), [], $options);
+    $redirect->setLanguage($langcode);
+    $redirect->save();
+
+    return $redirect;
+  }
+
+  /**
+   * Tests a redirect without a language under domain negotiation.
+   *
+   * The Redirect module sends a page request to the target on the domain it
+   * arrived on. The target is read in the language of that domain.
+   */
+  public function testDomainNegotiationResolvesNeutralRedirectOnInboundHost(): void {
+    $this->configureDomainNegotiation();
+    $entity = $this->createTranslatedEntity();
+    $this->createRedirectToEntity($entity, LanguageInterface::LANGCODE_NOT_SPECIFIED);
+    $path = '/entity_test_mul/manage/' . $entity->id();
+
+    $data = $this->translateOnHost('/umleitung', 'http://de.example.test');
+    self::assertFalse($data['isExternal'], var_export($data, TRUE));
+    self::assertSame('http://de.example.test' . $path, $data['redirect'][0]['to']);
+    self::assertSame('http://de.example.test' . $path, $data['resolved']);
+    self::assertArrayNotHasKey('langcode', $data['entity'], var_export($data, TRUE));
+    self::assertSame('Deutscher Name', $data['label']);
+
+    $data = $this->translateOnHost('/umleitung', 'http://example.test');
+    self::assertFalse($data['isExternal'], var_export($data, TRUE));
+    self::assertSame('http://example.test' . $path, $data['redirect'][0]['to']);
+    self::assertSame('http://example.test' . $path, $data['resolved']);
+    self::assertArrayNotHasKey('langcode', $data['entity'], var_export($data, TRUE));
+    self::assertSame('English name', $data['label']);
+  }
+
+  /**
+   * Tests a redirect target on another domain than the call arrived on.
+   *
+   * The language of the target is the language of the domain Drupal builds
+   * the target on. That is the language a client gets when it follows the
+   * redirect, so the host of the call does not decide it.
+   */
+  public function testDomainNegotiationReadsTargetOnItsOwnDomain(): void {
+    $this->configureDomainNegotiation();
+    $entity = $this->createTranslatedEntity();
+    $path = '/entity_test_mul/manage/' . $entity->id();
+
+    // A host that has no language, such as a host only the API is served
+    // on. Drupal builds the target in the language of the current request,
+    // which is English in this test.
+    $redirect = $this->createRedirectToEntity($entity, LanguageInterface::LANGCODE_NOT_SPECIFIED);
+    $data = $this->translateOnHost('/umleitung', 'http://api.example.test');
+    self::assertFalse($data['isExternal'], var_export($data, TRUE));
+    self::assertSame('http://example.test' . $path, $data['redirect'][0]['to']);
+    self::assertSame('http://example.test' . $path, $data['resolved']);
+    self::assertArrayNotHasKey('langcode', $data['entity'], var_export($data, TRUE));
+    self::assertSame('English name', $data['label']);
+
+    // A target that names its own language stays on the domain of that
+    // language, also when the call arrived on the German domain.
+    $redirect->delete();
+    $this->createRedirectToEntity($entity, LanguageInterface::LANGCODE_NOT_SPECIFIED, [
+      'language' => $this->container->get('language_manager')->getLanguage('en'),
+    ]);
+    $data = $this->translateOnHost('/umleitung', 'http://de.example.test');
+    self::assertFalse($data['isExternal'], var_export($data, TRUE));
+    self::assertSame('http://example.test' . $path, $data['redirect'][0]['to']);
+    self::assertSame('http://example.test' . $path, $data['resolved']);
+    self::assertArrayNotHasKey('langcode', $data['entity'], var_export($data, TRUE));
+    self::assertSame('English name', $data['label']);
+  }
+
+  /**
+   * Tests a redirect to an alias with a letter that a URL has to encode.
+   *
+   * Drupal encodes the alias in the target it generates. The alias has to be
+   * looked up as it is stored, or a target in another language than the
+   * call arrived in resolves to nothing.
+   */
+  public function testDomainNegotiationResolvesEncodedAliasOnAnotherDomain(): void {
+    $this->configureDomainNegotiation();
+    $entity = $this->createTranslatedEntity();
+    $this->container->get('entity_type.manager')->getStorage('path_alias')
+      ->create([
+        'path' => '/entity_test_mul/manage/' . $entity->id(),
+        'alias' => '/grün',
+        'langcode' => 'de',
+      ])
+      ->save();
+    $this->createRedirectToEntity($entity, LanguageInterface::LANGCODE_NOT_SPECIFIED, [
+      'language' => $this->container->get('language_manager')->getLanguage('de'),
+    ]);
+
+    $data = $this->translateOnHost('/umleitung', 'http://example.test');
+
+    self::assertFalse($data['isExternal'], var_export($data, TRUE));
+    self::assertSame('http://de.example.test/gr%C3%BCn', $data['redirect'][0]['to']);
+    self::assertSame($entity->uuid(), $data['entity']['uuid'] ?? NULL, var_export($data, TRUE));
+    self::assertSame('Deutscher Name', $data['label']);
+  }
+
+  /**
+   * Tests that the port of the call stays on a redirect target.
+   */
+  public function testDomainNegotiationRedirectKeepsPort(): void {
+    $this->configureDomainNegotiation();
+    $entity = $this->createTranslatedEntity();
+    $this->createRedirectToEntity($entity, LanguageInterface::LANGCODE_NOT_SPECIFIED);
+    $path = '/entity_test_mul/manage/' . $entity->id();
+
+    // Through the HTTP kernel, so Drupal sees the port of the call.
+    $request = Request::create('http://api.example.test:8080/router/translate-path?path=/umleitung&_format=json');
+    $response = $this->container->get('http_kernel')->handle($request);
+    $content = $response->getContent();
+    $data = Json::decode($content === FALSE ? '' : $content);
+
+    self::assertFalse($data['isExternal'] ?? NULL, var_export($data, TRUE));
+    self::assertSame('http://example.test:8080' . $path, $data['redirect'][0]['to']);
+    // The target depends on the host and the port of the call.
+    self::assertInstanceOf(CacheableResponseInterface::class, $response);
+    self::assertContains('url.site', $response->getCacheableMetadata()->getCacheContexts());
+    self::assertSame($entity->uuid(), $data['entity']['uuid'] ?? NULL, var_export($data, TRUE));
+  }
+
+  /**
+   * Tests that a target read from a host without a language varies by domain.
+   *
+   * The target is built on the domain of a language, also when the call
+   * arrived on a host that has none. A change to the domains has to clear a
+   * cached copy of the response.
+   */
+  public function testDomainNegotiationTargetFromOtherHostCarriesTheNegotiationTag(): void {
+    $this->configureDomainNegotiation();
+    $entity = $this->createTranslatedEntity();
+    $this->createRedirectToEntity($entity, LanguageInterface::LANGCODE_NOT_SPECIFIED);
+
+    $event = new PathTranslatorEvent(
+      $this->container->get('http_kernel'),
+      Request::create('http://api.example.test/router/translate-path'),
+      HttpKernelInterface::MAIN_REQUEST,
+      '/umleitung'
+    );
+    $this->container->get('event_dispatcher')
+      ->dispatch($event, PathTranslatorEvent::TRANSLATE);
+
+    self::assertContains(
+      'config:language.negotiation',
+      $event->getResponse()->getCacheableMetadata()->getCacheTags()
+    );
+  }
+
+  /**
+   * Tests that a redirect to another site stays external.
+   *
+   * A host that only looks like a language domain is another site too.
+   */
+  public function testDomainNegotiationKeepsExternalRedirectExternal(): void {
+    $this->configureDomainNegotiation();
+
+    $targets = [
+      '/extern' => 'https://www.drupal.org/project/decoupled_router',
+      '/similar' => 'http://de.example.test.example.com/hallowelt',
+      '/prefixed' => 'http://notde.example.test/hallowelt',
+    ];
+    foreach ($targets as $source => $target) {
+      $redirect = Redirect::create(['status_code' => 301]);
+      $redirect->setSource($source);
+      $redirect->setRedirect($target);
+      $redirect->setLanguage('de');
+      $redirect->save();
+
+      $data = $this->translateOnHost($source, 'http://de.example.test');
+
+      self::assertTrue($data['isExternal'], var_export($data, TRUE));
+      self::assertSame($target, $data['resolved']);
+      self::assertSame($target, $data['redirect'][0]['to']);
+      self::assertArrayNotHasKey('entity', $data);
+      self::assertArrayNotHasKey('jsonapi', $data);
+    }
+  }
+
+  /**
+   * Tests the query string and the fragment on a language domain target.
+   */
+  public function testDomainNegotiationRedirectKeepsQueryAndFragment(): void {
+    $this->config('redirect.settings')
+      ->set('passthrough_querystring', TRUE)
+      ->save();
+    $this->configureDomainNegotiation();
+    $entity = $this->createTranslatedEntity();
+    $this->createRedirectToEntity($entity, 'de');
+
+    $data = $this->translateOnHost('/umleitung?page=2#section', 'http://de.example.test');
+
+    $target = 'http://de.example.test/entity_test_mul/manage/' . $entity->id() . '?page=2#section';
+    self::assertSame($target, $data['redirect'][0]['to'], var_export($data, TRUE));
+    self::assertSame($target, $data['resolved']);
+    self::assertFalse($data['isExternal']);
+    self::assertSame($entity->uuid(), $data['entity']['uuid'] ?? NULL, var_export($data, TRUE));
+  }
+
+  /**
+   * Tests a language domain target that is not an entity.
+   *
+   * The target is absolute already, so the absolute URL setting must not
+   * put a second host in front of it.
+   */
+  public function testDomainNegotiationRedirectToNonEntityPath(): void {
+    $this->config('decoupled_router.settings')
+      ->set('absolute_resolved_urls', TRUE)
+      ->save();
+    $this->configureDomainNegotiation();
+
+    $redirect = Redirect::create(['status_code' => 301]);
+    $redirect->setSource('/zum-login');
+    $redirect->setRedirect('/user/password');
+    $redirect->setLanguage('de');
+    $redirect->save();
+
+    $data = $this->translateOnHost('/zum-login', 'http://de.example.test');
+
+    self::assertSame('http://de.example.test/user/password', $data['resolved'] ?? NULL, var_export($data, TRUE));
+    self::assertSame('http://de.example.test/user/password', $data['redirect'][0]['to']);
+    self::assertFalse($data['isExternal']);
+    self::assertFalse($data['isHomePath']);
+  }
+
+  /**
+   * Tests that a redirect answer without an entity varies by the host too.
+   *
+   * The target is built on the domain of the call. A cache that is shared
+   * between hosts must not hand one host the target of another.
+   */
+  public function testDomainNegotiationRedirectVariesByHost(): void {
+    $this->configureDomainNegotiation();
+
+    $redirect = Redirect::create(['status_code' => 301]);
+    $redirect->setSource('/zum-login');
+    $redirect->setRedirect('/user/password');
+    $redirect->setLanguage(LanguageInterface::LANGCODE_NOT_SPECIFIED);
+    $redirect->save();
+
+    $response = $this->container->get('http_kernel')->handle(
+      Request::create('http://de.example.test/router/translate-path?path=/zum-login&_format=json')
+    );
+    $content = $response->getContent();
+    $data = Json::decode($content === FALSE ? '' : $content);
+
+    self::assertSame('/zum-login', $data['redirect'][0]['from'] ?? NULL, var_export($data, TRUE));
+    self::assertInstanceOf(CacheableResponseInterface::class, $response);
+    self::assertContains('url.site', $response->getCacheableMetadata()->getCacheContexts());
+  }
+
+  /**
+   * Tests a language domain target on a site in a subdirectory.
+   *
+   * This goes through the HTTP kernel on a host that has no language, such
+   * as a host only the API is served on. Drupal links to the page on the
+   * domain of the default language from there.
+   */
+  public function testDomainNegotiationRedirectKeepsBasePath(): void {
+    $this->configureDomainNegotiation();
+    $entity = $this->createTranslatedEntity();
+    $this->createRedirectToEntity($entity, LanguageInterface::LANGCODE_NOT_SPECIFIED);
+
+    $request = Request::create(
+      'http://api.example.test/subdir/router/translate-path?path=/subdir/umleitung&_format=json',
+      'GET',
+      [],
+      [],
+      [],
+      ['SCRIPT_NAME' => '/subdir/index.php', 'SCRIPT_FILENAME' => '/subdir/index.php']
+    );
+    $response = $this->container->get('http_kernel')->handle($request);
+    $content = $response->getContent();
+    $data = Json::decode($content === FALSE ? '' : $content);
+
+    $target = 'http://example.test/subdir/entity_test_mul/manage/' . $entity->id();
+    self::assertSame($target, $data['redirect'][0]['to'] ?? NULL, var_export($data, TRUE));
+    self::assertSame($target, $data['resolved']);
+    self::assertFalse($data['isExternal']);
+    self::assertSame($entity->uuid(), $data['entity']['uuid'] ?? NULL, var_export($data, TRUE));
+    self::assertArrayNotHasKey('langcode', $data['entity'], var_export($data, TRUE));
   }
 
   /**

@@ -12,12 +12,14 @@ use Drupal\Core\Extension\ModuleHandlerInterface;
 use Drupal\Core\Language\LanguageManagerInterface;
 use Drupal\Core\PathProcessor\InboundPathProcessorInterface;
 use Drupal\decoupled_router\PathTranslatorEvent;
+use Drupal\language\Plugin\LanguageNegotiation\LanguageNegotiationUrl;
 use Drupal\path_alias\AliasManagerInterface;
 use Drupal\redirect\Exception\RedirectLoopException;
 use Drupal\redirect\RedirectRepository;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Matcher\UrlMatcherInterface;
 
 /**
@@ -46,6 +48,14 @@ class RedirectPathTranslatorSubscriber extends RouterPathTranslatorSubscriber {
   protected const LOG_ENTITY_NOT_FOUND = FALSE;
 
   /**
+   * The scheme and host of the redirect target that is being resolved.
+   *
+   * This is only set while the route level resolves a target that Drupal
+   * generated as an absolute URL.
+   */
+  protected ?string $targetSchemeAndHost = NULL;
+
+  /**
    * {@inheritdoc}
    */
   public static function getSubscribedEvents(): array {
@@ -72,6 +82,7 @@ class RedirectPathTranslatorSubscriber extends RouterPathTranslatorSubscriber {
     // negotiated request language is the fallback.
     $langcode = $this->languageManager->getCurrentLanguage()->getId();
     $prefix = '';
+    $path_has_language = FALSE;
     $method = $this->getUrlNegotiationMethod();
     if ($method instanceof InboundPathProcessorInterface) {
       $source_request = $this->createNegotiationRequest($source_path, $event->getRequest());
@@ -80,6 +91,7 @@ class RedirectPathTranslatorSubscriber extends RouterPathTranslatorSubscriber {
         // The language of the path wins over the negotiated request
         // language, also when the path carries no prefix.
         $langcode = $path_langcode;
+        $path_has_language = TRUE;
         $inner_path = $method->processInbound($source_path, $source_request);
         if ($inner_path !== $source_path) {
           $detected_prefix = $this->splitLanguagePrefix($source_path, $inner_path);
@@ -123,6 +135,14 @@ class RedirectPathTranslatorSubscriber extends RouterPathTranslatorSubscriber {
       return;
     }
 
+    if ($method instanceof LanguageNegotiationUrl) {
+      // The target is built from the language prefixes and domains, also
+      // when the call arrived on a host that has no language. Under domain
+      // negotiation it depends on the host of the call as well.
+      $cacheable_metadata->addCacheableDependency($this->configFactory->get('language.negotiation'));
+      $cacheable_metadata->addCacheContexts(['url.site']);
+    }
+    $response->addCacheableDependency($cacheable_metadata);
     $redirect_url = $redirect->getRedirectUrl();
     if ($this->configFactory->get('redirect.settings')->get('passthrough_querystring')) {
       $redirect_url->setOption('query', (array) $redirect_url->getOption('query') + $request_query);
@@ -138,6 +158,17 @@ class RedirectPathTranslatorSubscriber extends RouterPathTranslatorSubscriber {
       $path_language = $this->languageManager->getLanguage($langcode);
       if ($path_language) {
         $redirect_url->setOption('language', $path_language);
+      }
+    }
+    elseif ($path_has_language && !$redirect_url->isExternal() && $method instanceof LanguageNegotiationUrl) {
+      // Under domain negotiation the language is in the host of the call
+      // that arrived. Build the target in that language, as the Redirect
+      // module does for a page request on that host. A target that names
+      // its own language keeps it.
+      $negotiation_config = $this->configFactory->get('language.negotiation');
+      $host_language = $this->languageManager->getLanguage($langcode);
+      if ($host_language && $negotiation_config->get('url.source') === LanguageNegotiationUrl::CONFIG_DOMAIN && !$redirect_url->getOption('language')) {
+        $redirect_url->setOption('language', $host_language);
       }
     }
 
@@ -174,11 +205,40 @@ class RedirectPathTranslatorSubscriber extends RouterPathTranslatorSubscriber {
       'status' => $redirect->getStatusCode(),
     ];
 
+    // Under domain negotiation Drupal generates an absolute URL for a page
+    // of this site when the domain of its language is not the current host.
+    // Such a target is not external. Give the route level the part after
+    // the host, so it routes the target, and the host itself, so it reads
+    // the target in the language of that host.
+    $target_path = $redirect_url_string;
+    $target_parts = [];
+    if (!$redirect_url->isExternal() && UrlHelper::isExternal($redirect_url_string)) {
+      $target_parts = (array) parse_url($redirect_url_string);
+    }
+    if (isset($target_parts['host'])) {
+      $this->targetSchemeAndHost = ($target_parts['scheme'] ?? $event->getRequest()->getScheme()) . '://' . $target_parts['host'];
+      if (isset($target_parts['port'])) {
+        $this->targetSchemeAndHost .= ':' . $target_parts['port'];
+      }
+      $target_path = $target_parts['path'] ?? '/';
+      if (isset($target_parts['query'])) {
+        $target_path .= '?' . $target_parts['query'];
+      }
+      if (isset($target_parts['fragment'])) {
+        $target_path .= '#' . $target_parts['fragment'];
+      }
+    }
+
     // At this point we should be pointing to a system route or path alias.
-    $event->setPath($redirect_url_string);
+    $event->setPath($target_path);
 
     // Now call the route level.
-    parent::onPathTranslation($event);
+    try {
+      parent::onPathTranslation($event);
+    }
+    finally {
+      $this->targetSchemeAndHost = NULL;
+    }
 
     if ($response->isSuccessful()) {
       $content = Json::decode($response->getContent());
@@ -191,7 +251,7 @@ class RedirectPathTranslatorSubscriber extends RouterPathTranslatorSubscriber {
       // source of truth for the reported target. It must match the
       // redirect trace above.
       $resolved = $redirect_url_string;
-      if (!$redirect_url->isExternal() && $this->decoupledRouterConfig->get('absolute_resolved_urls')) {
+      if (!$redirect_url->isExternal() && !isset($target_parts['host']) && $this->decoupledRouterConfig->get('absolute_resolved_urls')) {
         $resolved = $event->getRequest()->getSchemeAndHttpHost() . $resolved;
       }
       // Compare the home path in the language of the path prefix.
@@ -218,6 +278,19 @@ class RedirectPathTranslatorSubscriber extends RouterPathTranslatorSubscriber {
     $response->addCacheableDependency($cacheable_metadata);
 
     $event->stopPropagation();
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  protected function createNegotiationRequest(string $path, Request $inbound_request): Request {
+    if ($this->targetSchemeAndHost !== NULL) {
+      // The target is on a host of its own. The language of that host is
+      // the language a client gets when it follows the redirect.
+      return Request::create($this->targetSchemeAndHost . $path);
+    }
+
+    return parent::createNegotiationRequest($path, $inbound_request);
   }
 
 }

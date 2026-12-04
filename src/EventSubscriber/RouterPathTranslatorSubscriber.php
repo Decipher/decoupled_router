@@ -505,12 +505,14 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
     }
     $inner_path = $method->processInbound($path, $router_request);
     if ($inner_path === $path) {
-      // The plugin found no prefix to strip, so there is no alias to re-map.
-      // It still reported a language for this path, by domain or by session
-      // for example, and the translation lookup needs it. The redirect
-      // subscriber uses the language on the same terms.
+      // The plugin found no prefix to strip, so there is no prefix to put
+      // back. It still reported a language for this path, by domain or by
+      // session for example, and the translation lookup needs it. The
+      // redirect subscriber uses the language on the same terms. The alias
+      // is looked up in that language as well. The router alone only knows
+      // the aliases of the current request language.
       $this->langcode = $langcode;
-      return $path;
+      return $this->getPathByEncodedAlias($path, $langcode);
     }
     $prefix = $this->splitLanguagePrefix($path, $inner_path);
     if ($prefix === NULL) {
@@ -519,9 +521,30 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
     }
     $this->langcode = $langcode;
     $this->pathHasLanguagePrefix = $prefix !== '';
-    $resolved = $this->aliasManager->getPathByAlias($inner_path, $langcode);
+    $resolved = $this->getPathByEncodedAlias($inner_path, $langcode);
 
     return $prefix . ($resolved === '/' ? '' : $resolved);
+  }
+
+  /**
+   * Looks up the path of an alias that can be URL encoded.
+   *
+   * A redirect target is a URL that Drupal generated, so its alias is
+   * encoded: "/grün" arrives as "/gr%C3%BCn". Aliases are stored decoded.
+   *
+   * @param string $alias
+   *   The alias, encoded or not.
+   * @param string $langcode
+   *   The language to look the alias up in.
+   *
+   * @return string
+   *   The path of the alias, or the alias as it was given when there is none.
+   */
+  protected function getPathByEncodedAlias(string $alias, string $langcode): string {
+    $decoded = rawurldecode($alias);
+    $path = $this->aliasManager->getPathByAlias($decoded, $langcode);
+
+    return $path === $decoded ? $alias : $path;
   }
 
   /**

@@ -27,6 +27,11 @@ and this project adheres to
   chandu7929, oknate, bojan_dev, budalokko, serg.linkin, jsmakk, vhin0210
   and yahyaalhamad. Also resolves
   [#3328770](https://www.drupal.org/project/decoupled_router/issues/3328770).
+- [#3611690](https://git.drupalcode.org/project/decoupled_router/-/work_items/3611690):
+  On a site that negotiates the language by domain, a redirect to a page of
+  the site is no longer reported as external. The target is routed, so the
+  response has the `entity` and `jsonapi` data, and it is read in the
+  language of its own domain. A redirect to another site is still external.
 - A published translation of an unpublished entity is no longer denied. The
   translation is selected before the access check.
 - On a site where every language has a prefix, the Redirect module no longer
