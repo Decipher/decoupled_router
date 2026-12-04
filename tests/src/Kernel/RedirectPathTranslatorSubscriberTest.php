@@ -4,15 +4,17 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\decoupled_router\Kernel;
 
-use PHPUnit\Framework\Attributes\Group;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Drupal\Component\Serialization\Json;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Field\BaseFieldDefinition;
 use Drupal\Core\Url;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\redirect\Entity\Redirect;
+use Drupal\Tests\user\Traits\UserCreationTrait;
+use Drupal\user\Entity\Role;
 use Drupal\user\RoleInterface;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
@@ -30,6 +32,8 @@ use Symfony\Component\HttpFoundation\Request;
 #[Group('decoupled_router')]
 #[RunTestsInSeparateProcesses]
 final class RedirectPathTranslatorSubscriberTest extends KernelTestBase {
+
+  use UserCreationTrait;
 
   /**
    * {@inheritdoc}
@@ -72,8 +76,8 @@ final class RedirectPathTranslatorSubscriberTest extends KernelTestBase {
     $this->installEntitySchema('path_alias');
     $this->installEntitySchema('redirect');
 
-    user_role_grant_permissions(
-      RoleInterface::ANONYMOUS_ID,
+    $this->grantPermissions(
+      Role::load(RoleInterface::ANONYMOUS_ID),
       ['access content', 'view test entity']
     );
   }
@@ -287,7 +291,7 @@ final class RedirectPathTranslatorSubscriberTest extends KernelTestBase {
    */
   public function testRedirectToForbiddenEntityIsNotIntercepted(): void {
     $this->createTestEntity('/entity-test');
-    user_role_revoke_permissions(RoleInterface::ANONYMOUS_ID, ['view test entity']);
+    Role::load(RoleInterface::ANONYMOUS_ID)->revokePermission('view test entity')->save();
 
     $redirect = Redirect::create(['status_code' => 301]);
     $redirect->setSource('/old-path');

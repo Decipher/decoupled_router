@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\decoupled_router\Kernel;
 
-use PHPUnit\Framework\Attributes\Group;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Drupal\Component\Serialization\Json;
 use Drupal\Core\Cache\CacheableMetadata;
 use Drupal\Core\DependencyInjection\ContainerBuilder;
@@ -15,7 +13,11 @@ use Drupal\Core\Url;
 use Drupal\decoupled_router\EventSubscriber\RouterPathTranslatorSubscriber;
 use Drupal\decoupled_router\PathTranslatorEvent;
 use Drupal\KernelTests\KernelTestBase;
+use Drupal\Tests\user\Traits\UserCreationTrait;
+use Drupal\user\Entity\Role;
 use Drupal\user\RoleInterface;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
@@ -30,6 +32,8 @@ use Symfony\Component\Routing\Route;
 #[Group('decoupled_router')]
 #[RunTestsInSeparateProcesses]
 final class RouterPathTranslatorSubscriberTest extends KernelTestBase implements ParamConverterInterface {
+
+  use UserCreationTrait;
 
   /**
    * {@inheritdoc}
@@ -81,8 +85,8 @@ final class RouterPathTranslatorSubscriberTest extends KernelTestBase implements
     $this->installEntitySchema('entity_test');
     $this->installEntitySchema('path_alias');
 
-    user_role_grant_permissions(
-      RoleInterface::ANONYMOUS_ID,
+    $this->grantPermissions(
+      Role::load(RoleInterface::ANONYMOUS_ID),
       ['access content', 'view test entity']
     );
   }
