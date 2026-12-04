@@ -150,8 +150,8 @@ final class LanguagePrefixPathTranslatorTest extends KernelTestBase {
   protected function createTranslatedEntity(): ContentEntityInterface {
     // Viewing a translation that is not the default one needs its own
     // permission, see EntityTestAccessControlHandler.
-    user_role_grant_permissions(
-      RoleInterface::ANONYMOUS_ID,
+    $this->grantPermissions(
+      Role::load(RoleInterface::ANONYMOUS_ID),
       ['view test entity translations']
     );
     /** @var \Drupal\Core\Entity\ContentEntityInterface $entity */
