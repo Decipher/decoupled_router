@@ -104,6 +104,8 @@ config to the filesystem. A settings form is tracked in
   Example: `?path=/ueber-uns&langCode=en&includeFallback=1`
 
 An unknown `langCode`, or one that contradicts the path prefix, is a `422`.
+`includeFallback` without `langCode`, or with a value other than `1`, is a
+`400`.
 
 ## Consumers
 
