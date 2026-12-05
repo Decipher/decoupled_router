@@ -1014,6 +1014,7 @@ class DecoupledRouterFunctionalTest extends BrowserTestBase {
     $node->addTranslation('de', [
       'title' => 'Veröffentlichter Artikel',
       'status' => NodeInterface::NOT_PUBLISHED,
+      'path' => '/node--artikel',
     ])->save();
 
     // Test access to the original published node.
@@ -1031,12 +1032,24 @@ class DecoupledRouterFunctionalTest extends BrowserTestBase {
     $this->assertEquals($node->uuid(), $output['entity']['uuid']);
     $this->assertFalse($output['isHomePath']);
 
+    // The English alias is not served under the German prefix.
+    $this->drupalGet(
+      Url::fromRoute('decoupled_router.path_translation'),
+      [
+        'query' => [
+          'path' => '/de/node--article',
+          '_format' => 'json',
+        ],
+      ]
+    );
+    $this->assertSession()->statusCodeEquals(404);
+
     // Test access to the unpublished German translation.
     $res = $this->drupalGet(
       Url::fromRoute('decoupled_router.path_translation'),
       [
         'query' => [
-          'path' => '/de/node--article',
+          'path' => '/de/node--artikel',
           '_format' => 'json',
         ],
       ]

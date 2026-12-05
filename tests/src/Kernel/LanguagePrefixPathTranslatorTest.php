@@ -621,6 +621,73 @@ final class LanguagePrefixPathTranslatorTest extends KernelTestBase {
   }
 
   /**
+   * Tests that a prefix does not resolve an alias of another language.
+   *
+   * Drupal serves a 404 for "/de/english-alias" when the alias only exists
+   * in English. The router must agree, whatever language the path
+   * translation call itself arrived in.
+   */
+  public function testPrefixDoesNotResolveAliasOfAnotherLanguage(): void {
+    $this->config('language.negotiation')
+      ->set('url.prefixes', ['en' => 'en', 'de' => 'de'])
+      ->save();
+    $this->container->get('kernel')->rebuildContainer();
+
+    $entity = $this->createTranslatedEntity();
+    $storage = $this->container->get('entity_type.manager')->getStorage('path_alias');
+    foreach (['en' => '/english-alias', 'de' => '/deutscher-alias'] as $langcode => $alias) {
+      $storage->create([
+        'path' => '/entity_test_mul/manage/' . $entity->id(),
+        'alias' => $alias,
+        'langcode' => $langcode,
+      ])->save();
+    }
+
+    // Each alias resolves under its own prefix.
+    $data = $this->translate('/en/english-alias');
+    self::assertSame($entity->uuid(), $data['entity']['uuid'] ?? NULL, var_export($data, TRUE));
+    self::assertSame('English name', $data['label']);
+    $data = $this->translate('/de/deutscher-alias');
+    self::assertSame($entity->uuid(), $data['entity']['uuid'] ?? NULL, var_export($data, TRUE));
+    self::assertSame('Deutscher Name', $data['label']);
+
+    // A subscriber that runs later, as the wildcard resolver of the Druxt
+    // module does, matches the path with the router again and would find
+    // the alias in the language of the request. It must not be reached.
+    /** @var \ArrayObject<int, string> $reached */
+    $reached = new \ArrayObject();
+    $this->container->get('event_dispatcher')->addListener(
+      PathTranslatorEvent::TRANSLATE,
+      static function (PathTranslatorEvent $event) use ($reached): void {
+        $reached->append($event->getPath());
+      },
+      -100
+    );
+
+    // The call arrives in English, the language of the alias.
+    $request = Request::create('/en/router/translate-path', 'GET', [
+      'path' => '/de/english-alias',
+      '_format' => 'json',
+    ]);
+    $response = $this->container->get('http_kernel')->handle($request);
+    self::assertSame(404, $response->getStatusCode(), (string) $response->getContent());
+
+    // The call arrives in German, the language of the alias.
+    $request = Request::create('/de/router/translate-path', 'GET', [
+      'path' => '/en/deutscher-alias',
+      '_format' => 'json',
+    ]);
+    $response = $this->container->get('http_kernel')->handle($request);
+    self::assertSame(404, $response->getStatusCode(), (string) $response->getContent());
+
+    self::assertSame([], $reached->getArrayCopy());
+
+    // A path that no language has an alias for still reaches it.
+    $this->translate('/de/no-such-alias');
+    self::assertSame(['/de/no-such-alias'], $reached->getArrayCopy());
+  }
+
+  /**
    * Tests a prefixed redirect to a route when every language has a prefix.
    *
    * A target that has a route is built with the language of the current

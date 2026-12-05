@@ -128,6 +128,13 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
     // fragment are removed.
     if ($this->container->get('language_manager')->isMultilingual()) {
       $path = $this->getPathFromAlias($path, $event->getRequest());
+      if ($path === NULL) {
+        // The 404 is the final answer. A later subscriber that matches the
+        // path with the router would find the alias in the language of the
+        // current request, which is the answer this refuses.
+        $event->stopPropagation();
+        return;
+      }
     }
     try {
       $match_info = $this->router->match($path);
@@ -544,10 +551,11 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
    * @param \Symfony\Component\HttpFoundation\Request $inbound_request
    *   The request the path translation call arrived on.
    *
-   * @return string
-   *   The output path string.
+   * @return string|null
+   *   The output path string. NULL when the path is an alias of another
+   *   language than its prefix, which does not resolve.
    */
-  protected function getPathFromAlias(string $path, Request $inbound_request): string {
+  protected function getPathFromAlias(string $path, Request $inbound_request): ?string {
     $this->langcode = NULL;
     $this->pathHasLanguagePrefix = FALSE;
     $method = $this->getUrlNegotiationMethod();
@@ -578,6 +586,15 @@ class RouterPathTranslatorSubscriber implements EventSubscriberInterface {
     $this->langcode = $langcode;
     $this->pathHasLanguagePrefix = $prefix !== '';
     $resolved = $this->getPathByEncodedAlias($inner_path, $langcode);
+    if ($resolved === $inner_path) {
+      // There is no alias in the language of the prefix. The router would
+      // still look the path up as an alias in the language of the current
+      // request, and find one that Drupal does not serve under this prefix.
+      $decoded = rawurldecode($inner_path);
+      if ($this->aliasManager->getPathByAlias($decoded) !== $decoded) {
+        return NULL;
+      }
+    }
 
     return $prefix . ($resolved === '/' ? '' : $resolved);
   }

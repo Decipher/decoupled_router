@@ -43,6 +43,13 @@ and this project adheres to
   the site is no longer reported as external. The target is routed, so the
   response has the `entity` and `jsonapi` data, and it is read in the
   language of its own domain. A redirect to another site is still external.
+- [#3611691](https://git.drupalcode.org/project/decoupled_router/-/work_items/3611691):
+  A path with the prefix of one language and an alias of another, such as
+  `/de/hello-world` for an English alias, is a `404` from every
+  translate-path endpoint, as it is in Drupal. Before, it resolved when
+  the alias was in the language of the translate-path request. A frontend
+  that links a prefix to an alias of another language gets a `404` after
+  updating.
 - A published translation of an unpublished entity is no longer denied. The
   translation is selected before the access check.
 - On a site where every language has a prefix, the Redirect module no longer
