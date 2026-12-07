@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\decoupled_router\Kernel;
 
-use PHPUnit\Framework\Attributes\Group;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Drupal\Component\Plugin\Exception\PluginNotFoundException;
 use Drupal\Component\Serialization\Json;
 use Drupal\Core\Cache\NullBackend;
@@ -25,7 +23,11 @@ use Drupal\language\LanguageNegotiationMethodInterface;
 use Drupal\language\LanguageNegotiatorInterface;
 use Drupal\language\Plugin\LanguageNegotiation\LanguageNegotiationUrl;
 use Drupal\redirect\Entity\Redirect;
+use Drupal\Tests\user\Traits\UserCreationTrait;
+use Drupal\user\Entity\Role;
 use Drupal\user\RoleInterface;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 
@@ -42,6 +44,8 @@ use Symfony\Component\HttpKernel\HttpKernelInterface;
 #[Group('decoupled_router')]
 #[RunTestsInSeparateProcesses]
 final class LanguagePrefixPathTranslatorTest extends KernelTestBase {
+
+  use UserCreationTrait;
 
   /**
    * {@inheritdoc}
@@ -110,8 +114,8 @@ final class LanguagePrefixPathTranslatorTest extends KernelTestBase {
     // Rebuild so the negotiator picks up the new language and config.
     $this->container->get('kernel')->rebuildContainer();
 
-    user_role_grant_permissions(
-      RoleInterface::ANONYMOUS_ID,
+    $this->grantPermissions(
+      Role::load(RoleInterface::ANONYMOUS_ID),
       ['access content', 'view test entity']
     );
   }
@@ -146,8 +150,8 @@ final class LanguagePrefixPathTranslatorTest extends KernelTestBase {
   protected function createTranslatedEntity(): ContentEntityInterface {
     // Viewing a translation that is not the default one needs its own
     // permission, see EntityTestAccessControlHandler.
-    user_role_grant_permissions(
-      RoleInterface::ANONYMOUS_ID,
+    $this->grantPermissions(
+      Role::load(RoleInterface::ANONYMOUS_ID),
       ['view test entity translations']
     );
     /** @var \Drupal\Core\Entity\ContentEntityInterface $entity */
@@ -455,8 +459,8 @@ final class LanguagePrefixPathTranslatorTest extends KernelTestBase {
   public function testPrefixedAliasOfTranslatedFrontPageIsHomePath(): void {
     // Viewing a translation that is not the default one needs its own
     // permission, see EntityTestAccessControlHandler.
-    user_role_grant_permissions(
-      RoleInterface::ANONYMOUS_ID,
+    $this->grantPermissions(
+      Role::load(RoleInterface::ANONYMOUS_ID),
       ['view test entity translations']
     );
 
@@ -678,8 +682,8 @@ final class LanguagePrefixPathTranslatorTest extends KernelTestBase {
   public function testNonStrippingPluginLanguageSelectsTranslation(): void {
     // Viewing a translation that is not the default one needs its own
     // permission, see EntityTestAccessControlHandler.
-    user_role_grant_permissions(
-      RoleInterface::ANONYMOUS_ID,
+    $this->grantPermissions(
+      Role::load(RoleInterface::ANONYMOUS_ID),
       ['view test entity translations']
     );
 
@@ -725,8 +729,8 @@ final class LanguagePrefixPathTranslatorTest extends KernelTestBase {
   public function testDomainNegotiationResolvesFromInboundHost(): void {
     // Viewing a translation that is not the default one needs its own
     // permission, see EntityTestAccessControlHandler.
-    user_role_grant_permissions(
-      RoleInterface::ANONYMOUS_ID,
+    $this->grantPermissions(
+      Role::load(RoleInterface::ANONYMOUS_ID),
       ['view test entity translations']
     );
     $this->configureDomainNegotiation();

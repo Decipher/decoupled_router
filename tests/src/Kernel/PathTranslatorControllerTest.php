@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\decoupled_router\Kernel;
 
-use PHPUnit\Framework\Attributes\Group;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Drupal\Core\Url;
 use Drupal\KernelTests\KernelTestBase;
+use Drupal\Tests\user\Traits\UserCreationTrait;
+use Drupal\user\Entity\Role;
 use Drupal\user\RoleInterface;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
@@ -20,6 +22,8 @@ use Symfony\Component\HttpFoundation\Request;
 #[Group('decoupled_router')]
 #[RunTestsInSeparateProcesses]
 final class PathTranslatorControllerTest extends KernelTestBase {
+
+  use UserCreationTrait;
 
   /**
    * {@inheritdoc}
@@ -45,7 +49,7 @@ final class PathTranslatorControllerTest extends KernelTestBase {
       ->create(['uid' => 0, 'status' => 0, 'name' => ''])
       ->save();
     $this->installEntitySchema('path_alias');
-    user_role_grant_permissions(RoleInterface::ANONYMOUS_ID, ['access content']);
+    $this->grantPermissions(Role::load(RoleInterface::ANONYMOUS_ID), ['access content']);
   }
 
   /**
