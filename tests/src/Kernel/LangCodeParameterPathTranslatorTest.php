@@ -203,7 +203,151 @@ final class LangCodeParameterPathTranslatorTest extends KernelTestBase {
     self::assertSame(200, $status, var_export($data, TRUE));
     self::assertArrayHasKey('entity', $data, var_export($data, TRUE));
     self::assertSame($entity->uuid(), $data['entity']['uuid']);
-    self::assertSame('de', $data['entity']['langcode'], var_export($data, TRUE));
+    self::assertArrayNotHasKey('langcode', $data['entity'], var_export($data, TRUE));
+  }
+
+  /**
+   * Tests that langCode does not resolve an alias of another language.
+   *
+   * The alias has to exist in the language langCode names. The answer is
+   * the same from every endpoint, so the language of the translate-path
+   * request does not lend the path an alias of its own.
+   */
+  public function testLangCodeDoesNotResolveAliasOfAnotherLanguage(): void {
+    $entity = $this->createGermanEntity('/ueber-uns', TRUE);
+    $this->container->get('entity_type.manager')->getStorage('path_alias')
+      ->create([
+        'path' => '/entity_test_mul/manage/' . $entity->id(),
+        'alias' => '/about-us',
+        'langcode' => 'en',
+      ])
+      ->save();
+
+    foreach (['', 'en'] as $endpoint) {
+      [$data, $status] = $this->translate('/ueber-uns', $endpoint, ['langCode' => 'de']);
+      self::assertSame(200, $status, $endpoint . var_export($data, TRUE));
+      self::assertArrayNotHasKey('langcode', $data['entity'], var_export($data, TRUE));
+
+      [$data, $status] = $this->translate('/about-us', $endpoint, ['langCode' => 'en']);
+      self::assertSame(200, $status, $endpoint . var_export($data, TRUE));
+      self::assertSame('en', $data['entity']['langcode'] ?? NULL);
+
+      [$data, $status] = $this->translate('/ueber-uns', $endpoint, ['langCode' => 'en']);
+      self::assertSame(404, $status, $endpoint . var_export($data, TRUE));
+
+      [$data, $status] = $this->translate('/about-us', $endpoint, ['langCode' => 'de']);
+      self::assertSame(404, $status, $endpoint . var_export($data, TRUE));
+    }
+  }
+
+  /**
+   * Tests that langCode reads an alias that arrives URL encoded.
+   *
+   * A redirect target is a URL that Drupal generated, so "/grün" arrives as
+   * "/gr%C3%BCn". It is the same alias, in the same language.
+   */
+  public function testLangCodeReadsAnEncodedAlias(): void {
+    $entity = $this->createGermanEntity('/grün', TRUE);
+
+    foreach (['', 'en'] as $endpoint) {
+      [$data, $status] = $this->translate('/gr%C3%BCn', $endpoint, ['langCode' => 'de']);
+      self::assertSame(200, $status, $endpoint . var_export($data, TRUE));
+      self::assertSame($entity->uuid(), $data['entity']['uuid'] ?? NULL);
+      self::assertArrayNotHasKey('langcode', $data['entity'], var_export($data, TRUE));
+
+      // The alias is German, so it does not resolve in English.
+      [$data, $status] = $this->translate('/gr%C3%BCn', $endpoint, ['langCode' => 'en']);
+      self::assertSame(404, $status, $endpoint . var_export($data, TRUE));
+    }
+  }
+
+  /**
+   * Tests that a URL encoded prefix is still the language of the path.
+   *
+   * Core reads "/%65n" as the "en" prefix. A langCode that names another
+   * language contradicts it, the same as it contradicts "/en".
+   */
+  public function testEncodedPathPrefixContradictingLangCodeIsRefused(): void {
+    $entity = $this->createGermanEntity('/ueber-uns', TRUE);
+
+    [$data, $status] = $this->translate(
+      '/%65n/entity_test_mul/manage/' . $entity->id(),
+      '',
+      ['langCode' => 'de']
+    );
+
+    self::assertSame(422, $status, var_export($data, TRUE));
+  }
+
+  /**
+   * Tests that langCode reads a path with a trailing slash the router trims.
+   *
+   * The router removes a trailing slash before it looks an alias up, so the
+   * alias rule has to read the same path.
+   */
+  public function testLangCodeReadsAliasWithTrailingSlash(): void {
+    $entity = $this->createGermanEntity('/ueber-uns', TRUE);
+
+    foreach (['', 'en'] as $endpoint) {
+      [$data, $status] = $this->translate('/ueber-uns/', $endpoint, ['langCode' => 'de']);
+      self::assertSame(200, $status, $endpoint . var_export($data, TRUE));
+      self::assertSame($entity->uuid(), $data['entity']['uuid'] ?? NULL);
+
+      // The alias is German, so it does not resolve in English.
+      [$data, $status] = $this->translate('/ueber-uns/', $endpoint, ['langCode' => 'en']);
+      self::assertSame(404, $status, $endpoint . var_export($data, TRUE));
+    }
+  }
+
+  /**
+   * Tests that a refused entity does not show which translations it has.
+   *
+   * The access check comes first. A caller who cannot view the entity gets
+   * a 403 whether or not it has a translation in the language named.
+   */
+  public function testRefusedEntityHidesItsTranslations(): void {
+    /** @var \Drupal\Core\Entity\ContentEntityInterface $entity */
+    $entity = $this->container->get('entity_type.manager')
+      ->getStorage('entity_test_mul')
+      ->create(['name' => 'forbid_access', 'langcode' => 'de']);
+    $entity->save();
+    $path = '/entity_test_mul/manage/' . $entity->id();
+
+    [, $status_with] = $this->translate($path, '', ['langCode' => 'de']);
+    [, $status_without] = $this->translate($path, '', ['langCode' => 'en']);
+
+    self::assertSame(403, $status_with);
+    self::assertSame(403, $status_without);
+  }
+
+  /**
+   * Tests that a missing translation is the final answer.
+   *
+   * A subscriber that runs later, as the wildcard resolver of the Druxt
+   * module does, matches the path with the router again and would describe
+   * the route. It must not be reached.
+   */
+  public function testMissingTranslationIsTheFinalAnswer(): void {
+    $entity = $this->createGermanEntity();
+
+    /** @var \ArrayObject<int, string> $reached */
+    $reached = new \ArrayObject();
+    $this->container->get('event_dispatcher')->addListener(
+      PathTranslatorEvent::TRANSLATE,
+      static function (PathTranslatorEvent $event) use ($reached): void {
+        $reached->append($event->getPath());
+      },
+      -100
+    );
+
+    [$data, $status] = $this->translate(
+      '/entity_test_mul/manage/' . $entity->id(),
+      '',
+      ['langCode' => 'en']
+    );
+
+    self::assertSame(404, $status, var_export($data, TRUE));
+    self::assertSame([], $reached->getArrayCopy());
   }
 
   /**
@@ -253,8 +397,10 @@ final class LangCodeParameterPathTranslatorTest extends KernelTestBase {
   /**
    * Tests that langCode is not needed for a path that carries its language.
    *
-   * A prefixed path says which language it is in, so the parameter has
-   * nothing to add and the answer is the same with or without it.
+   * A prefixed path says which language it is in, so the parameter agrees
+   * with it and is accepted. It still makes the request strict: without
+   * includeFallback, an entity with no translation in that language is a
+   * 404, where the prefix alone falls back.
    */
   public function testLangCodeAgreeingWithThePathLanguageIsAccepted(): void {
     /** @var \Drupal\Core\Entity\ContentEntityInterface $entity */
@@ -355,7 +501,7 @@ final class LangCodeParameterPathTranslatorTest extends KernelTestBase {
 
     self::assertSame(200, $status, var_export($data, TRUE));
     self::assertSame($entity->uuid(), $data['entity']['uuid']);
-    self::assertSame('de', $data['entity']['langcode'], var_export($data, TRUE));
+    self::assertArrayNotHasKey('langcode', $data['entity'], var_export($data, TRUE));
   }
 
   /**
@@ -534,17 +680,45 @@ final class LangCodeParameterPathTranslatorTest extends KernelTestBase {
       ]);
     $entity->save();
 
-    foreach (['de', 'en'] as $langcode) {
-      [$data, $status] = $this->translate(
-        '/entity_test_mul/manage/' . $entity->id(),
-        '',
-        ['langCode' => $langcode]
-      );
+    // The English endpoint has a path prefix. The content has no language, so
+    // the prefix of the endpoint does not make the response report one.
+    foreach (['', 'en'] as $prefix) {
+      foreach (['de', 'en'] as $langcode) {
+        [$data, $status] = $this->translate(
+          '/entity_test_mul/manage/' . $entity->id(),
+          $prefix,
+          ['langCode' => $langcode]
+        );
 
-      self::assertSame(200, $status, var_export($data, TRUE));
-      self::assertSame($entity->uuid(), $data['entity']['uuid'] ?? NULL, var_export($data, TRUE));
-      self::assertSame($entity_langcode, $data['entity']['langcode']);
+        self::assertSame(200, $status, var_export($data, TRUE));
+        self::assertSame($entity->uuid(), $data['entity']['uuid'] ?? NULL, var_export($data, TRUE));
+        self::assertArrayNotHasKey('langcode', $data['entity'], var_export($data, TRUE));
+      }
     }
+  }
+
+  /**
+   * Tests that a missing translation is cleared when the prefixes change.
+   *
+   * The path carries a prefix, and which language that prefix means comes
+   * from the negotiation settings. A cached 404 has to go when they change.
+   */
+  public function testMissingTranslationCarriesTheNegotiationTag(): void {
+    $entity = $this->createGermanEntity();
+
+    $response = $this->container->get('http_kernel')->handle(Request::create(
+      '/router/translate-path',
+      'GET',
+      [
+        'path' => '/en/entity_test_mul/manage/' . $entity->id(),
+        '_format' => 'json',
+        'langCode' => 'en',
+      ]
+    ));
+
+    self::assertSame(404, $response->getStatusCode());
+    self::assertInstanceOf(CacheableResponseInterface::class, $response);
+    self::assertContains('config:language.negotiation', $response->getCacheableMetadata()->getCacheTags());
   }
 
   /**
@@ -606,7 +780,7 @@ final class LangCodeParameterPathTranslatorTest extends KernelTestBase {
 
     self::assertSame(200, $status, var_export($data, TRUE));
     self::assertSame($entity->uuid(), $data['entity']['uuid'] ?? NULL, var_export($data, TRUE));
-    self::assertSame('de', $data['entity']['langcode']);
+    self::assertArrayNotHasKey('langcode', $data['entity'], var_export($data, TRUE));
   }
 
   /**

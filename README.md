@@ -96,6 +96,10 @@ config to the filesystem. A settings form is tracked in
 
   Example: `?path=/ueber-uns&langCode=de`
 
+  An alias resolves when it exists in that language. For translatable
+  content, the `entity` object includes the `langcode` of the translation
+  described when that language has a path prefix.
+
 - **includeFallback**
 
   Set to `1` to fall back to another translation when the entity has none
