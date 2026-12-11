@@ -25,6 +25,18 @@ and this project adheres to
   is ignored rather than refused: the default revision is described and
   the parameter is left off the link. Crediting murz, goodmood, kovalski.1298,
   kiseleva.t and schirumamilla.
+- [#3611686](https://git.drupalcode.org/project/decoupled_router/-/work_items/3611686):
+  The `langCode` query parameter reads a path with no language prefix in
+  the language it names, in place of the language of the translate-path
+  request. Without `includeFallback=1` an entity with no translation in
+  that language is a `404`, and with it the entity resolves through the
+  language fallback. An unknown `langCode`, or one that contradicts the
+  path prefix, is a `422`. An alias has to exist in the language
+  `langCode` names, so the answer is the same from every translate-path
+  endpoint. With `resourceVersion`, the translation is looked for in the
+  revision that parameter names. For translatable content, the `entity`
+  object includes the `langcode` of the translation described when that
+  language has a path prefix.
 
 ### Fixed
 
@@ -59,6 +71,11 @@ and this project adheres to
 
 - [#3597117](https://www.drupal.org/project/decoupled_router/issues/3597117):
   Requires Drupal 10.3 or later.
+- [#3611686](https://git.drupalcode.org/project/decoupled_router/-/work_items/3611686):
+  A path with a language prefix that resolves to a config entity, such as
+  a contact form, reports the `label` with the config overrides of that
+  language. Before, the `label` was in the language of the translate-path
+  request.
 - An entity with no translation in the requested language resolves to the
   URL in its own language, the same URL core links to. Before, a redirect
   followed on a language-prefixed translate-path request could resolve to

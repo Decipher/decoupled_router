@@ -51,4 +51,18 @@ class TestDecoupledRouterHooks {
     $output['entity']['owner'] = $entity->getOwner()->uuid();
   }
 
+  /**
+   * Implements hook_entity_type_alter().
+   *
+   * Core has no test config entity with a canonical link. This gives the one
+   * from the config_test module a canonical link, so a path can resolve to a
+   * config entity. The route is in test_decoupled_router.routing.yml.
+   */
+  #[Hook('entity_type_alter')]
+  public function entityTypeAlter(array &$entity_types): void {
+    if (isset($entity_types['config_test'])) {
+      $entity_types['config_test']->setLinkTemplate('canonical', '/test-decoupled-router/config-test/{config_test}');
+    }
+  }
+
 }
