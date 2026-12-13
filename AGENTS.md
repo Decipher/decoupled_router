@@ -144,13 +144,15 @@ Run each tool through its `ahoy` wrapper, never the binary directly:
 - **Matrix testing**:
   - Drupal 10 on PHP 8.3-8.4
   - Drupal 11 on PHP 8.3-8.5
+  - Drupal 12 on PHP 8.5
 - **Automated deployment**: Mirror to Drupal.org after CI passes
 
 ## Important Notes
 
 - The `build/` directory contains the assembled Drupal site
 - Extension files are symlinked from root into `build/web/modules/custom/`
-- SQLite database created in `/tmp/site_decoupled_router.sqlite`
+- `assemble` links each top-level file and directory of the project on its own, apart from `build/`, `vendor/` and names that start with a dot, so a top-level entry added after the build, such as a new `components/` or `templates/` directory, stays invisible to Drupal until `assemble`, `start` and `provision` run again. `assemble` replaces `build/`, including the site's `settings.php`, so `provision` reinstalls the site in a fresh database
+- SQLite database created in `/tmp/site_decoupled_router.sqlite`, or in `build/site_decoupled_router.sqlite` on Windows
 - The PHP quality tools run from within the `build/` directory
 - CSpell runs from the project root
 
