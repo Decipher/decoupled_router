@@ -28,13 +28,13 @@ Submit bug reports and feature suggestions, or track changes in the
 
 ## Table of contents
 
-- Features
-- Requirements
-- Installation
-- Configuration
-- Consumers
-- FAQ
-- Maintainers
+- [Features](#features)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [Consumers](#consumers)
+- [FAQ](#faq)
+- [Maintainers](#maintainers)
 
 ## Features
 
@@ -43,11 +43,13 @@ Submit bug reports and feature suggestions, or track changes in the
 - Redirect resolution via the optional Redirect module integration
 - Multilingual resolution, including language-prefixed aliases and
   redirects, and the langcode of a path that has a language prefix
+- Revision resolution with JSON:API's `resourceVersion` parameter, such as
+  `?path=/about&resourceVersion=rel:working-copy`
 - Non-entity route support (e.g. Views-backed pages)
 
 ## Requirements
 
-This module requires the following modules:
+This module requires Drupal 10.3 or later, and the following modules:
 
 - [Path Alias](https://www.drupal.org/project/drupal) (Drupal core)
 
@@ -107,6 +109,16 @@ frontend calls its endpoint. See Consumers above.
 
 **A:** `basic_auth`, `cookie`, `oauth2`, and `jwt_auth`, gated by the
 `access content` permission.
+
+**Q: Why is `/de/hello-world` a 404 when `hello-world` is an English alias?**
+
+**A:** A path with the prefix of one language and an alias of another is a
+`404`, as it is in Drupal. Use the alias with its own language's prefix.
+
+**Q: Why does `/node/1/latest` return a 403?**
+
+**A:** A revision other than the default one needs the access JSON:API
+requires for it, usually the `view all revisions` permission.
 
 ## Maintainers
 

@@ -50,6 +50,10 @@ and this project adheres to
   the alias was in the language of the translate-path request. A frontend
   that links a prefix to an alias of another language gets a `404` after
   updating.
+- [#3611687](https://git.drupalcode.org/project/decoupled_router/-/work_items/3611687):
+  Adding a redirect for a path now clears the cached translate-path
+  response for it. Before, the old answer was served until something else
+  cleared it. Crediting andyz.
 - A published translation of an unpublished entity is no longer denied. The
   translation is selected before the access check.
 - On a site where every language has a prefix, the Redirect module no longer
