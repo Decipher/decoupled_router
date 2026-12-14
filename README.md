@@ -118,7 +118,8 @@ frontend calls its endpoint. See Consumers above.
 **Q: Why does `/node/1/latest` return a 403?**
 
 **A:** A revision other than the default one needs the access JSON:API
-requires for it, usually the `view all revisions` permission.
+requires for it, usually the `view all revisions` permission, plus
+`view latest version` for a moderated draft.
 
 ## Maintainers
 
